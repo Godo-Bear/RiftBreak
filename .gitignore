@@ -8,3 +8,6 @@ playwright-report/
 .env
 .wrangler/
 .dev.vars
+
+# local account store (Node server)
+data/

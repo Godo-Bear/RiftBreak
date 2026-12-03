@@ -66,9 +66,23 @@ export const STORY_ONLY = new Set(['skin:relic', 'armor:warden']);
 
 export class Progress {
   p: Profile;
+  /** Called after every save (the account layer uploads progress from here). */
+  onSave: ((p: Profile) => void) | null = null;
   constructor() { this.p = load(); }
 
-  save() { try { localStorage.setItem(KEY, JSON.stringify(this.p)); } catch { /* storage full / private mode */ } }
+  save() {
+    try { localStorage.setItem(KEY, JSON.stringify(this.p)); } catch { /* storage full / private mode */ }
+    this.onSave?.(this.p);
+  }
+
+  /** Swap in another profile (an account's progress) without triggering an upload. */
+  replace(raw: unknown) {
+    this.p = normalizeProfile(raw);
+    try { localStorage.setItem(KEY, JSON.stringify(this.p)); } catch { /* ignore */ }
+  }
+
+  /** True when nothing has been earned yet (a brand-new guest). */
+  get isFresh() { return this.p.xp === 0 && this.p.matches === 0 && Object.keys(this.p.story).length === 0; }
 
   get tier() { return Math.min(PASS_TIERS, Math.floor(this.p.xp / XP_PER_TIER)); }
   get tierProgress() { return this.tier >= PASS_TIERS ? 1 : (this.p.xp % XP_PER_TIER) / XP_PER_TIER; }
@@ -190,8 +204,13 @@ export function rewardLabel(r: Reward): string {
 }
 
 function load(): Profile {
+  try { return normalizeProfile(JSON.parse(localStorage.getItem(KEY) ?? 'null')); } catch { return fresh(); }
+}
+
+/** Validate a stored or downloaded profile, keeping only known ids. */
+export function normalizeProfile(input: unknown): Profile {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Profile> | null;
+    const raw = input as Partial<Profile> | null;
     if (!raw || raw.v !== 1) return fresh();
     const f = fresh();
     const p: Profile = { ...f, ...raw, equip: { ...f.equip, ...raw.equip }, loadout: { ...f.loadout, ...raw.loadout } };

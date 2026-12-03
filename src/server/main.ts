@@ -1,16 +1,18 @@
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { extname, join, normalize, resolve } from 'node:path';
+import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { WebSocketServer } from 'ws';
 import { TICK_DT } from '../shared/config';
 import type { ServerMsg } from '../shared/net/protocol';
+import { Accounts, LIMITS, MemoryKV } from './accounts';
 import { Hub } from './hub';
 
 /**
  * RIFTBREAK dedicated server.
  *   npm run server                 - WebSocket game server on :8787
  *   npm start                      - builds the client and serves it on the same port
- * Env: PORT, FILL_DELAY (seconds before bots fill a public match), BOT_DIFFICULTY
+ * Env: PORT, FILL_DELAY (seconds before bots fill a public match), BOT_DIFFICULTY,
+ *      ACCOUNTS_FILE (account store, default data/accounts.json)
  */
 const PORT = Number(process.env.PORT ?? 8787);
 const serveClient = process.argv.includes('--serve-client');
@@ -22,7 +24,32 @@ const hub = new Hub({
   botDifficulty: (['easy', 'normal', 'hard', 'elite'].includes(process.env.BOT_DIFFICULTY ?? '') ? process.env.BOT_DIFFICULTY : 'normal') as 'normal',
 });
 
+// ---- accounts: a JSON file written atomically (debounced) after every change
+const ACCOUNTS_FILE = resolve(process.env.ACCOUNTS_FILE ?? 'data/accounts.json');
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+const kv: MemoryKV = new MemoryKV(existsSync(ACCOUNTS_FILE) ? JSON.parse(readFileSync(ACCOUNTS_FILE, 'utf8')) : {}, () => {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    mkdirSync(dirname(ACCOUNTS_FILE), { recursive: true });
+    writeFileSync(ACCOUNTS_FILE + '.tmp', JSON.stringify(kv.data));
+    renameSync(ACCOUNTS_FILE + '.tmp', ACCOUNTS_FILE);
+  }, 200);
+});
+const accounts = new Accounts(kv);
+
 const http = createServer((req, res) => {
+  if (req.url?.startsWith('/api/')) {
+    let body = '', size = 0;
+    req.on('data', (c: Buffer) => { size += c.length; if (size <= LIMITS.bodyBytes) body += c; });
+    req.on('end', async () => {
+      const r = size > LIMITS.bodyBytes ? { status: 413, body: { error: 'Request too large' } }
+        : await accounts.handle({ method: req.method ?? 'GET', path: req.url!.split('?')[0], auth: req.headers.authorization ?? null, body, ip: req.socket.remoteAddress ?? '' });
+      res.writeHead(r.status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify(r.body));
+    });
+    return;
+  }
   if (req.url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, sessions: hub.sessions.size, clients: hub.conns.size })); return; }
   if (!serveClient) { res.writeHead(404); res.end('RIFTBREAK server - client not served (use --serve-client)'); return; }
   const url = decodeURIComponent((req.url ?? '/').split('?')[0]);

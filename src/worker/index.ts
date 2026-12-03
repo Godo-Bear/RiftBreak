@@ -3,6 +3,7 @@
 //  - /ws and /health are routed to one Durable Object, which runs the same transport-independent
 //    Hub (matchmaking, lobbies, authoritative match sessions and bots) as the Node server.
 import { DurableObject } from 'cloudflare:workers';
+import { Accounts, LIMITS, type KV } from '../server/accounts';
 import { Hub } from '../server/hub';
 import { TICK_DT } from '../shared/config';
 import type { ServerMsg } from '../shared/net/protocol';
@@ -20,6 +21,10 @@ const DIFFS = ['easy', 'normal', 'hard', 'elite'] as const;
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(req.url);
+    if (pathname.startsWith('/api/')) {
+      // accounts live in their own Durable Object instance (separate storage and load from matches)
+      return env.GAME.get(env.GAME.idFromName('accounts')).fetch(req);
+    }
     if (pathname === '/ws' || pathname === '/health') {
       if (pathname === '/ws' && req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
         return new Response('Expected a WebSocket upgrade', { status: 426 });
@@ -37,6 +42,7 @@ export default {
  */
 export class GameServer extends DurableObject<Env> {
   private hub: Hub;
+  private accounts: Accounts;
   private loop: ReturnType<typeof setInterval> | null = null;
   private last = 0;
   private acc = 0;
@@ -45,10 +51,23 @@ export class GameServer extends DurableObject<Env> {
     super(ctx, env);
     const diff = DIFFS.find((d) => d === env.BOT_DIFFICULTY) ?? 'normal';
     this.hub = new Hub({ fillDelay: Number(env.FILL_DELAY ?? 12) || 12, botDifficulty: diff });
+    const store = ctx.storage;
+    const kv: KV = {
+      get: async (k) => (await store.get<string>(k)) ?? null,
+      put: (k, v) => store.put(k, v),
+      delete: async (k) => { await store.delete(k); },
+    };
+    this.accounts = new Accounts(kv);
   }
 
   async fetch(req: Request): Promise<Response> {
     const { pathname } = new URL(req.url);
+    if (pathname.startsWith('/api/')) {
+      const body = req.method === 'GET' ? '' : await req.text();
+      const r = body.length > LIMITS.bodyBytes ? { status: 413, body: { error: 'Request too large' } }
+        : await this.accounts.handle({ method: req.method, path: pathname, auth: req.headers.get('Authorization'), body, ip: req.headers.get('CF-Connecting-IP') ?? '' });
+      return Response.json(r.body, { status: r.status, headers: { 'cache-control': 'no-store' } });
+    }
     if (pathname === '/health') {
       return Response.json({ ok: true, sessions: this.hub.sessions.size, clients: this.hub.conns.size, runtime: 'cloudflare' });
     }

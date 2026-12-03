@@ -14,7 +14,7 @@ const PORT = 8811;
 const BASE = process.env.E2E_URL ?? `http://localhost:${PORT}`;
 let killServer = () => {};
 if (!process.env.E2E_URL) {
-  const server = spawn('npx', ['tsx', 'src/server/main.ts', '--serve-client'], { env: { ...process.env, PORT: String(PORT), FILL_DELAY: '3' }, stdio: 'pipe', detached: true });
+  const server = spawn('npx', ['tsx', 'src/server/main.ts', '--serve-client'], { env: { ...process.env, PORT: String(PORT), FILL_DELAY: '3', ACCOUNTS_FILE: `${out}/accounts.json` }, stdio: 'pipe', detached: true });
   killServer = () => { try { process.kill(-server.pid, 'SIGTERM'); } catch { /* already gone */ } };
   await new Promise((r) => server.stdout.on('data', (d) => String(d).includes('listening') && r()));
 }
@@ -28,7 +28,8 @@ try {
   await page.addInitScript(() => localStorage.setItem('rb_settings', JSON.stringify({ quality: localStorage.getItem('rb_q') ?? 'low' })));
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  // the wrong-password check deliberately gets a 401, which Chromium logs as a resource error
+  page.on('console', (m) => { if (m.type() === 'error' && !/status of 401/.test(m.text())) errors.push(m.text()); });
   await page.goto(`${BASE}/`);
   await page.waitForSelector('[data-a=practice]');
   await page.waitForTimeout(800);
@@ -157,6 +158,46 @@ try {
   check('mission complete debrief unlocks the P4 for the campaign', /COMPLETE/.test(deb.text ?? '') && /P4/.test(deb.unl ?? '') && deb.prog['1-1'] > 0, JSON.stringify(deb));
   await page.screenshot({ path: `${out}/04e-debrief.png` });
   await page.click('[data-a=menu]');
+
+  // ---- accounts: create one (carrying the guest's campaign progress), sign out, wrong password, sign in
+  {
+    const uname = `e2e_${Math.random().toString(36).slice(2, 8)}`, pass = 'rift-pass-123';
+    await page.waitForSelector('#acct [data-a=signup]');
+    await page.click('#acct [data-a=signup]');
+    await page.fill('input[name=email]', `${uname}@example.com`);
+    await page.fill('input[name=username]', uname);
+    await page.fill('input[name=password]', pass);
+    await page.fill('input[name=confirm]', pass);
+    await page.screenshot({ path: `${out}/07-signup.png` });
+    await page.click('[data-a=submit]');
+    await page.waitForSelector('#acct .acct-h b', { timeout: 15000 });
+    const me = await page.evaluate(async () => {
+      const r = await fetch('/api/me', { headers: { authorization: `Bearer ${localStorage.getItem('rb_session')}` } });
+      return { status: r.status, body: await r.json(), name: window.riftbreak.settings.name };
+    });
+    check('account created; guest campaign progress saved server-side', me.status === 200 && me.body.user.username === uname && me.body.progress?.story?.['1-1'] >= 1 && me.name === uname, JSON.stringify({ status: me.status, user: me.body.user?.username, story: me.body.progress?.story }));
+    await page.screenshot({ path: `${out}/07b-signed-in.png` });
+    // spend progress while signed in -> uploaded
+    await page.evaluate(() => { window.riftbreak.progress.p.credits += 77; window.riftbreak.progress.save(); });
+    await page.waitForFunction(() => window.riftbreak.account.status === 'synced' && !localStorage.getItem('rb_dirty'), null, { timeout: 10000 });
+    const credits = await page.evaluate(() => window.riftbreak.progress.p.credits);
+    await page.click('#acct [data-a=signout]');
+    await page.waitForSelector('#acct [data-a=signin]');
+    const guest = await page.evaluate(() => ({ token: localStorage.getItem('rb_session'), credits: window.riftbreak.progress.p.credits }));
+    check('sign out restores the guest profile', guest.token === null && guest.credits === credits - 77, JSON.stringify(guest));
+    await page.click('#acct [data-a=signin]');
+    await page.fill('input[name=login]', uname);
+    await page.fill('input[name=password]', 'wrong-password');
+    await page.click('[data-a=submit]');
+    await page.waitForFunction(() => document.querySelector('#aerr')?.textContent.length > 0, null, { timeout: 10000 });
+    const bad = await page.textContent('#aerr');
+    check('wrong password rejected', /wrong/i.test(bad), bad);
+    await page.fill('input[name=password]', pass);
+    await page.click('[data-a=submit]');
+    await page.waitForSelector('#acct .acct-h b', { timeout: 15000 });
+    const back = await page.evaluate(() => ({ credits: window.riftbreak.progress.p.credits, story: window.riftbreak.progress.p.story['1-1'] }));
+    check('sign in (by username) loads the account progress', back.credits === credits && back.story >= 1, JSON.stringify(back));
+  }
 
   // ---- online quick match against the real server (bots fill after FILL_DELAY)
   await page.click('[data-a=quick]');

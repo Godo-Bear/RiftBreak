@@ -20,8 +20,14 @@ and four difficulties and follow the same rules as players.
   difficulties (Recruit / Operative / Veteran) shift enemy skill.
 * **Multiplayer has everything:** online matches and offline practice offer every weapon, power and gear from the start.
 * **Progression:** credits and XP from every match and mission; a cosmetics shop (weapon skins, armour, reticles —
-  no weapons are sold) and a free 30-tier Rift Pass. Credits cannot be bought with real money. Progress is saved in
-  the browser (`localStorage`) because there are no accounts; the server validates that loadouts are legal.
+  no weapons are sold) and a free 30-tier Rift Pass. Credits cannot be bought with real money.
+* **Accounts:** create an account with email, username and password to save progress (campaign, credits, Rift Pass,
+  cosmetics, loadouts) on the server and sign in on any device. Guests keep playing with progress stored in the
+  browser; a new account takes over the guest's progress. Passwords are hashed with PBKDF2-SHA256 and only hashed
+  session tokens are stored. There is no email service, so emails are not verified and there is no password reset.
+  Accounts are stored in `data/accounts.json` (Node server, `ACCOUNTS_FILE` to change) or in a Durable Object
+  (Cloudflare). Progress is still produced by the client, so it is not cheat-proof; the server validates that
+  loadouts are legal.
 
 ## Run
 Requires Node 20+.

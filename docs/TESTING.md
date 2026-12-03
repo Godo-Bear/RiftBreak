@@ -13,6 +13,10 @@
   no firing without LOS, no firing with an empty magazine, no ammo above limits, cooldowns respected, reaction delays,
   no geometry penetration > 10 cm, no out-of-bounds/falling through floors, stuck episodes < 6 s, varied tactics,
   power usage, 5v5 AI cost, elite beats easy, elite reacts faster and aims better, personality differences.
+* `tests/accounts.test.ts` — register / sign in by email or username, no plaintext passwords or tokens stored,
+  duplicate and invalid input, simultaneous sign-ups, wrong-password lockout, logout and token expiry, progress size
+  limits, guest progress carried into a new account. The e2e smoke test also signs up, signs out, rejects a wrong
+  password and signs back in through the real UI.
 * `tests/maps.test.ts` — for every map: symmetric spawns, every spawn/station/tactical point on the nav graph and
   reachable, every zone walkable, no nav node inside geometry, a 3v3 hard-bot match to a result with no shots through
   walls; lobby map choice reaches the match plan; story missions on other maps reference zones that exist there.

@@ -7,6 +7,7 @@ import { NavGrid } from '../shared/nav/navgrid';
 import type { ServerMsg } from '../shared/net/protocol';
 import type { Difficulty } from '../shared/sim/types';
 import { World } from '../shared/world/world';
+import { Account } from './account';
 import { Sfx } from './audio';
 import { InputManager } from './input/input';
 import { LocalDriver, type PracticeOptions } from './localDriver';
@@ -51,6 +52,7 @@ class App {
   readonly canvas = document.getElementById('game') as HTMLCanvasElement;
   settings = loadSettings();
   progress = new Progress();
+  account = new Account(this.progress);
   /** The pre-match loadout overlay is open (players are frozen at spawn meanwhile). */
   private loadoutOpen = false;
   private queueMode: ModeId = 'clash';
@@ -96,7 +98,9 @@ class App {
       if (this.driver?.online) { this.endMatch(); this.mainMenu('Connection to server lost.'); }
       else if (this.queueStatus || this.lobby) { this.queueStatus = null; this.lobby = null; this.mainMenu('Connection to server lost.'); }
     };
+    this.account.onChange = () => this.refreshAccountCard();
     this.mainMenu();
+    void this.account.resume().then(() => { if (this.account.user) this.useAccountName(); if (this.screen?.querySelector('.home')) this.mainMenu(); });
     requestAnimationFrame(() => this.frame());
     // expose a tiny debug/test surface (used by the automated browser smoke test)
     (window as unknown as { riftbreak: unknown }).riftbreak = this;
@@ -130,23 +134,26 @@ class App {
 
   mainMenu(err = '') {
     this.input.enabled = false; this.input.unlock();
-    this.show(`<div class="menu">
+    const u = this.account.user;
+    this.show(`<div class="menu home">
       <div class="brand"><h1 class="logo">RIFTBREAK</h1><div class="tag">Fuse your powers · Break the rift</div>
-        <div class="brief">NEXUS-09 · classified rift research facility. Pick two weapons and two powers - combine <b style="color:#7fe3ff">VOLT</b> and <b style="color:#c58bff">GRAVITY</b> into a <b style="color:#ffd34d">STORM WELL</b>. Fight through the 25-mission story campaign to unlock your arsenal, or jump into multiplayer with every weapon and power available. Earn credits for cosmetics and climb the free Rift Pass.</div></div>
-      <div class="panel"><h2>Deploy <span class="sub">TIER ${this.progress.tier}/${PASS_TIERS} · <span class="credits">${this.progress.p.credits} CR</span></span></h2>
-        <div class="row"><label>Callsign</label><input type="text" id="name" maxlength="16" value="${esc(this.settings.name)}"></div>
-        <button class="btn primary" data-a="story">Story Campaign <small>${this.storyProgressLabel()}</small></button>
-        <button class="btn primary" data-a="quick">Quick Match <small>ONLINE · EVERYTHING UNLOCKED · BOTS FILL SLOTS</small></button>
-        <button class="btn" data-a="practice">Practice vs Bots <small>OFFLINE · NO CONNECTION</small></button>
-        <button class="btn" data-a="private">Private Match <small>LOBBY CODE · BOT DIFFICULTY</small></button>
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 8px">
-          <button class="btn" data-a="loadout">Loadout</button><button class="btn" data-a="shop">Shop</button><button class="btn" data-a="pass">Rift Pass</button></div>
-        <button class="btn ghost" data-a="settings">Settings</button>
-        <button class="btn ghost" data-a="controls">Controls</button>
+        <div class="brief">Pick two weapons and two powers - combine <b style="color:#7fe3ff">VOLT</b> and <b style="color:#c58bff">GRAVITY</b> into a <b style="color:#ffd34d">STORM WELL</b>. Fight through the 25-mission story campaign to unlock your arsenal, or jump into multiplayer on four arenas with every weapon and power available.</div>
+        <div class="acct" id="acct">${this.accountCard()}</div></div>
+      <div class="panel deploy"><h2>Deploy <span class="sub">TIER ${this.progress.tier}/${PASS_TIERS} · <span class="credits">${this.progress.p.credits} CR</span></span></h2>
+        ${u ? `<div class="row callsign"><label>Callsign</label><b>${esc(u.username)}</b></div>` : `<div class="row callsign"><label>Callsign</label><input type="text" id="name" maxlength="16" value="${esc(this.settings.name)}"></div>`}
+        <div class="tiles">
+          <button class="btn tile primary" data-a="story"><span>Story Campaign</span><small>${this.storyProgressLabel()}</small></button>
+          <button class="btn tile primary" data-a="quick"><span>Quick Match</span><small>Online · bots fill slots</small></button>
+          <button class="btn tile" data-a="practice"><span>Practice</span><small>Offline vs bots</small></button>
+          <button class="btn tile" data-a="private"><span>Private Match</span><small>Lobby code</small></button>
+        </div>
+        <div class="trio"><button class="btn" data-a="loadout">Loadout</button><button class="btn" data-a="shop">Shop</button><button class="btn" data-a="pass">Rift Pass</button></div>
+        <div class="duo"><button class="btn ghost" data-a="settings">Settings</button><button class="btn ghost" data-a="controls">Controls</button></div>
         <div class="err">${esc(err)}</div>
       </div></div>`);
-    const name = this.screen!.querySelector('#name') as HTMLInputElement;
-    name.addEventListener('change', () => { this.settings.name = name.value.trim().slice(0, 16) || DEFAULTS.name; this.save(); });
+    this.bindAccountCard();
+    const name = this.screen!.querySelector('#name') as HTMLInputElement | null;
+    name?.addEventListener('change', () => { this.settings.name = name.value.trim().slice(0, 16) || DEFAULTS.name; this.save(); });
     this.on('[data-a=story]', () => this.campaignScreen());
     this.on('[data-a=quick]', () => this.quickMatchMenu());
     this.on('[data-a=practice]', () => this.practiceMenu());
@@ -235,6 +242,65 @@ class App {
       ${p.lives !== null ? `<div class="lives">LIVES ${'◆'.repeat(Math.max(0, p.lives - p.deaths))}<i>${'◆'.repeat(Math.min(p.lives, p.deaths))}</i></div>` : ''}`;
     if (this.objEl.innerHTML !== html) this.objEl.innerHTML = html;
     this.view.zoneState(p.zoneState, performance.now() / 1000);
+  }
+
+  // ------------------------------------------------------------------ accounts
+  private accountCard() {
+    const a = this.account, u = a.user;
+    if (!u) return `<div class="acct-h">GUEST</div><div class="note">Progress is saved on this device only. Create an account to keep your campaign, credits and Rift Pass on any device.</div>
+      <div class="duo"><button class="btn" data-a="signin">Sign In</button><button class="btn primary" data-a="signup">Create Account</button></div>`;
+    const st = { synced: ['good', 'Progress saved to your account'], saving: ['warn', 'Saving...'], offline: ['bad', 'Server unreachable - saved on this device, will sync later'], guest: ['', ''] }[a.status];
+    return `<div class="acct-h">SIGNED IN <b>${esc(u.username)}</b></div><div class="note">${esc(u.email)}</div>
+      <div class="sync ${st[0]}"><i></i>${st[1]}</div>
+      <div class="duo"><button class="btn ghost" data-a="signout">Sign Out</button></div>`;
+  }
+  private bindAccountCard() {
+    this.on('#acct [data-a=signin]', () => this.accountScreen('login'));
+    this.on('#acct [data-a=signup]', () => this.accountScreen('register'));
+    this.on('#acct [data-a=signout]', async () => { await this.account.logout(); this.mainMenu(); });
+  }
+  private refreshAccountCard() {
+    const el = this.screen?.querySelector('#acct');
+    if (el) { el.innerHTML = this.accountCard(); this.bindAccountCard(); }
+  }
+  private useAccountName() {
+    if (!this.account.user) return;
+    this.settings.name = this.account.user.username; this.save();
+  }
+
+  accountScreen(mode: 'login' | 'register', err = '') {
+    const reg = mode === 'register';
+    this.show(`<div class="menu single"><div class="panel"><h2>${reg ? 'Create Account' : 'Sign In'} <span class="sub">RIFTBREAK ID</span></h2>
+      <form class="acct-form" autocomplete="on">
+        ${reg ? `<label>Email<input type="email" name="email" autocomplete="email" maxlength="254" required></label>
+        <label>Username <small>3-16 letters, numbers, _ or - · also your callsign</small><input type="text" name="username" autocomplete="username" minlength="3" maxlength="16" pattern="[A-Za-z0-9_\\-]+" required></label>
+        <label>Password <small>at least 8 characters</small><input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+        <label>Confirm password<input type="password" name="confirm" autocomplete="new-password" minlength="8" maxlength="128" required></label>`
+        : `<label>Email or username<input type="text" name="login" autocomplete="username" maxlength="254" required></label>
+        <label>Password<input type="password" name="password" autocomplete="current-password" maxlength="128" required></label>`}
+        <div class="err" id="aerr">${esc(err)}</div>
+        <button class="btn primary" type="submit" data-a="submit">${reg ? 'Create Account' : 'Sign In'}</button>
+      </form>
+      <div class="note">${reg ? (this.progress.isFresh ? 'Your account starts fresh.' : 'Your progress on this device (campaign, credits, Rift Pass, cosmetics) moves into the new account.') + ' Email is used to sign in; no emails are sent, so there is no email verification or password reset yet - keep your password safe.'
+        : 'Signing in loads the progress saved to your account. Your guest progress on this device is kept and comes back when you sign out.'}</div>
+      <button class="btn ghost" data-a="swap">${reg ? 'Already have an account? Sign in' : 'New here? Create an account'}</button>
+      <button class="btn ghost" data-a="back">Back</button></div></div>`);
+    const form = this.screen!.querySelector('form') as HTMLFormElement;
+    (form.querySelector('input') as HTMLInputElement).focus();
+    const errEl = this.screen!.querySelector('#aerr') as HTMLElement;
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = new FormData(form), v = (k: string) => String(f.get(k) ?? '');
+      if (reg && v('password') !== v('confirm')) { errEl.textContent = 'Passwords do not match'; return; }
+      const btn = form.querySelector('[data-a=submit]') as HTMLButtonElement;
+      btn.disabled = true; errEl.textContent = ''; btn.textContent = reg ? 'Creating...' : 'Signing in...';
+      const res = reg ? await this.account.register(v('email').trim(), v('username').trim(), v('password')) : await this.account.login(v('login').trim(), v('password'));
+      if (res) { btn.disabled = false; btn.textContent = reg ? 'Create Account' : 'Sign In'; errEl.textContent = res; return; }
+      this.useAccountName();
+      this.mainMenu();
+    });
+    this.on('[data-a=swap]', () => this.accountScreen(reg ? 'login' : 'register'));
+    this.on('[data-a=back]', () => this.mainMenu());
   }
 
   practiceMenu() {

@@ -16,7 +16,7 @@ src/
     ai/                bot AI, split into separate systems (see below)
     match/             headless match factory, matchmaker, private lobbies
     net/protocol.ts    client/server messages, snapshots, input sanitising
-  server/              authoritative Node server (Hub = transport-free core, MatchSession, ws wiring in main.ts)
+  server/              authoritative Node server (Hub = transport-free core, MatchSession, accounts API, ws/http wiring in main.ts)
   worker/              Cloudflare entry: Worker (static assets + routing) and GameServer Durable Object hosting the Hub
   client/              Three.js renderer, HUD/menus, input (KB/M, gamepad, touch), offline + online drivers
 tools/                 simulate.ts (headless bot statistics), e2e-smoke.mjs (browser test),
@@ -36,7 +36,12 @@ tests/                 vitest suites
 * Modes only change numbers the shared sim already uses (gravity multiplier — also used by client prediction —
   ability cooldown multiplier, win condition), so every mode is server-authoritative and bot-compatible.
 * Client progression (`src/client/progress.ts`): credits / XP / owned items / Rift Pass in `localStorage`.
-  Without accounts the server cannot verify ownership; it only enforces legal loadouts (`decodeLoadout`).
+  When signed in, `src/client/account.ts` uploads every save (debounced, flagged dirty until acknowledged) and loads
+  the account copy on sign-in; the guest profile is set aside and restored on sign-out.
+* Accounts (`src/server/accounts.ts`): transport- and storage-independent `/api/*` handler over a tiny async KV
+  (JSON file on Node, Durable Object storage on Cloudflare in its own `accounts` instance). PBKDF2-SHA256 (100k
+  iterations, random salt), random 256-bit session tokens stored as SHA-256 hashes, 60-day expiry, failed-login
+  lockout. Progress is client-produced, so the server only enforces legal loadouts (`decodeLoadout`).
 * Friendly fire is blocked in `damage()` and counted in `game.diag.friendlyDamageAttempts`.
   `diag.shotsThroughWalls` counts any hitscan hit whose segment is obstructed (always expected 0).
 
