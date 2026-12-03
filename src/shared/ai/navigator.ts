@@ -34,6 +34,7 @@ export class Navigator {
   stats = { stuckEvents: 0, recoveries: 0, failures: 0, paths: 0, longestStuck: 0 };
   private stuckSince = -1;
   private offPathTimer = 0;
+  private lastNow = 0;
 
   constructor(private self: Player, private mk: MapKnowledge, private rng: Rng) {}
 
@@ -44,6 +45,7 @@ export class Navigator {
     if (!force && this.status === 'moving' && !moved && this.repathTimer > 0) return true;
     const gn = nav.nearest(p);
     if (gn < 0) { this.fail(); return false; }
+    if (moved || this.status !== 'moving') this.clearStuck(now); // a new destination starts fresh recovery
     this.goal.x = p.x; this.goal.y = p.y; this.goal.z = p.z;
     this.arriveDist = arriveDist;
     this.costFn = cost;
@@ -77,13 +79,22 @@ export class Navigator {
     return true;
   }
 
+  /** End any stuck episode (recording its length) and restart the recovery ladder. */
+  private clearStuck(now: number) {
+    if (this.stuckSince >= 0) this.stats.longestStuck = Math.max(this.stats.longestStuck, now - this.stuckSince);
+    this.stuckSince = -1;
+    this.stuckLevel = 0;
+    this.sidestepTimer = 0;
+  }
+
   private fail() {
+    this.clearStuck(this.lastNow);
     this.status = 'failed';
     this.path = [];
     this.stats.failures++;
   }
 
-  stop() { this.status = 'idle'; this.path = []; this.move.x = this.move.z = 0; }
+  stop() { this.clearStuck(this.lastNow); this.status = 'idle'; this.path = []; this.move.x = this.move.z = 0; }
 
   /** Reset progress tracking (e.g. while frozen during the match countdown). */
   pause() {
@@ -103,13 +114,14 @@ export class Navigator {
   update(dt: number, now: number, others: Player[]): void {
     this.wantJump = false;
     this.move.x = this.move.z = 0;
+    this.lastNow = now;
     if (this.status !== 'moving') return;
     const nav = this.mk.nav, self = this.self;
     this.repathTimer -= dt;
 
     // arrival
     if (dist2D(self.pos, this.goal) < this.arriveDist && Math.abs(self.pos.y - this.goal.y) < 1.2) {
-      this.status = 'arrived'; this.stuckLevel = 0; this.stuckSince = -1;
+      this.clearStuck(now); this.status = 'arrived';
       return;
     }
 
@@ -194,9 +206,7 @@ export class Navigator {
       }
       default:
         // give up on this goal; the brain will pick a different one
-        this.stats.longestStuck = Math.max(this.stats.longestStuck, now - this.stuckSince);
-        this.stuckSince = -1;
-        this.stuckLevel = 0;
+        this.lastNow = now;
         this.fail();
     }
   }
