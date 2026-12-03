@@ -1,0 +1,53 @@
+import type { Vec3 } from '../math';
+
+export type SolidKind = 'floor' | 'wall' | 'cover' | 'coverLow' | 'structure' | 'rail' | 'reactor' | 'pillar' | 'walkway';
+
+/** Axis-aligned solid box. Used for collision, line of sight and rendering. */
+export interface SolidDef {
+  min: [number, number, number];
+  max: [number, number, number];
+  kind: SolidKind;
+  /** Optional render style hint (e.g. 'crate', 'rack', 'barrier'). */
+  style?: string;
+}
+
+/** Wedge-shaped ramp. Solid beneath its sloped top surface. */
+export interface RampDef {
+  minX: number; maxX: number; minZ: number; maxZ: number;
+  axis: 'x' | 'z';
+  /** Height at the min end and max end of the axis. */
+  y0: number; y1: number;
+}
+
+export interface ZoneDef {
+  id: string; name: string;
+  min: [number, number]; max: [number, number];
+  yMin: number; yMax: number;
+  kind: 'base' | 'lane' | 'center' | 'high' | 'low';
+  /** 0..1 tactical importance used by the AI when choosing where to fight. */
+  importance: number;
+  team?: number;
+}
+
+export interface SpawnDef { team: number; pos: Vec3; yaw: number }
+export interface HazardDef { kind: 'plasma'; center: Vec3; radius: number; yMin: number; yMax: number; dps: number }
+export interface LightDef { pos: Vec3; color: number; intensity: number; distance: number }
+export interface TacticalPointDef { pos: Vec3; type: 'hold' | 'overwatch' | 'flank'; team?: number; facingYaw?: number }
+
+export interface MapDef {
+  id: string;
+  name: string;
+  description: string;
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  killY: number;
+  solids: SolidDef[];
+  ramps: RampDef[];
+  zones: ZoneDef[];
+  spawns: SpawnDef[];
+  hazards: HazardDef[];
+  lights: LightDef[];
+  ammoStations: Vec3[];
+  tacticalPoints: TacticalPointDef[];
+  /** Landmark used for rendering (central reactor). */
+  reactor?: { pos: Vec3; radius: number; height: number };
+}
