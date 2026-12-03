@@ -1,6 +1,7 @@
 // Part 16: bot behaviour, fairness, difficulty and stability in full headless matches.
 import { describe, expect, it } from 'vitest';
 import { runBotMatch } from './helpers';
+import { WEAPONS } from '../src/shared/loadout';
 
 describe('bot fairness invariants (2v2 normal, 3 seeds x 150s)', () => {
   const runs = [11, 22, 33].map((seed) => runBotMatch({ size: 2, seconds: 150, seed }));
@@ -102,7 +103,11 @@ describe('difficulty changes behaviour, not stats', () => {
     expect(react('elite')).toBeLessThan(react('easy'));
     expect(acc('elite')).toBeGreaterThan(acc('easy'));
     // damage per hit is a weapon property, so it must match across difficulties
-    for (const p of r.game.players) if (p.stats.hits) expect(p.stats.damage / p.stats.hits).toBeLessThanOrEqual(17 * 1.6 + 1e-6);
+    for (const p of r.game.players) {
+      // any single hit is bounded by the strongest weapon or power the player carries
+      const caps = [WEAPONS[p.loadout.primary], WEAPONS[p.loadout.secondary]].map((W) => W.damage * W.headMultiplier);
+      if (p.stats.hits) expect(p.stats.damage / p.stats.hits).toBeLessThanOrEqual(Math.max(...caps, 70) + 1e-6);
+    }
   });
 });
 

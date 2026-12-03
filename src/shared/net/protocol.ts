@@ -1,24 +1,28 @@
 import type { LobbyRole, LobbyState } from '../match/lobby';
+import { encodeLoadout } from '../loadout';
 import type { QueueStatus } from '../match/matchmaker';
 import type { Game } from '../sim/game';
 import type { TeamClashConfig } from '../sim/teamclash';
 import type { Difficulty, Field, GameEvent, InputCmd, MatchPhase, Personality, Player, Projectile } from '../sim/types';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 // ---------------------------------------------------------------- client -> server
 export type ClientMsg =
   | { t: 'hello'; name: string; token?: string; v: number }
-  | { t: 'queue'; teamSize: number }
+  | { t: 'queue'; teamSize: number; mode?: string }
   | { t: 'cancelQueue' }
   | { t: 'createLobby'; teamSize: number; botDifficulty: Difficulty }
   | { t: 'joinLobby'; code: string }
-  | { t: 'lobbyConfig'; teamSize?: number; botDifficulty?: Difficulty; fillBots?: boolean }
+  | { t: 'lobbyConfig'; teamSize?: number; botDifficulty?: Difficulty; fillBots?: boolean; mode?: string }
   | { t: 'lobbyRole'; role: LobbyRole }
   | { t: 'startLobby' }
   | { t: 'leaveLobby' }
   | { t: 'input'; cmds: InputCmd[] }
   | { t: 'leaveMatch' }
+  /** Loadout code (see shared/loadout encodeLoadout). */
+  | { t: 'loadout'; code: number; cos?: number }
+  | { t: 'ready'; ready: boolean }
   | { t: 'ping'; c: number };
 
 // ---------------------------------------------------------------- server -> client
@@ -54,12 +58,13 @@ export type ServerMsg =
 // ---------------------------------------------------------------- snapshots
 /**
  * Player tuple: id, x, y, z, yaw, pitch, health, flags, ammo, reserve, voltCd, gravityCd,
- * disruptedFor, reloadTimer, velX, velY, velZ, extX, extZ, respawnTimer, lastSeq
+ * disruptedFor, reloadTimer, velX, velY, velZ, extX, extZ, respawnTimer, lastSeq,
+ * loadout (active, encoded), nextLoadout (encoded), slot (0 primary / 1 secondary), cosmetic, arsenal stage
  */
 export type PlayerTuple = number[];
 
 export const PF = {
-  alive: 1, grounded: 2, sprinting: 4, aiming: 8, botControlled: 16, connected: 32, spawnProtect: 64, firing: 128,
+  alive: 1, grounded: 2, sprinting: 4, aiming: 8, botControlled: 16, connected: 32, spawnProtect: 64, firing: 128, ready: 256, cloaked: 512,
 } as const;
 
 export interface Snapshot {
@@ -68,11 +73,12 @@ export interface Snapshot {
   phase: MatchPhase;
   timeLeft: number;
   warmupLeft: number;
+  loadoutLeft: number;
   scores: [number, number];
   players: PlayerTuple[];
-  /** id, kind(0 volt,1 gravity,2 storm), team, x, y, z, vx, vy, vz */
+  /** id, kind(0 volt,1 gravity,2 storm,3 mine), team, x, y, z, vx, vy, vz */
   projectiles: number[][];
-  /** id, kind(0 gravity,1 storm), team, x, y, z, radius, life, maxLife */
+  /** id, kind(0 gravity,1 storm,2 mine), team, x, y, z, radius, life, maxLife */
   fields: number[][];
   events: GameEvent[];
   /** Ammo station cooldowns (seconds). */
@@ -101,28 +107,31 @@ export function encodePlayer(p: Player): PlayerTuple {
   if (p.connected) f |= PF.connected;
   if (p.spawnProtect > 0) f |= PF.spawnProtect;
   if (p.input.fire) f |= PF.firing;
+  if (p.ready) f |= PF.ready;
+  if (p.powers.cloakFor > 0) f |= PF.cloaked;
   return [
     p.id, r2(p.pos.x), r2(p.pos.y), r2(p.pos.z), r3(p.yaw), r3(p.pitch), Math.ceil(p.health), f,
     p.weapon.ammo, p.weapon.reserve, r2(p.powers.voltCd), r2(p.powers.gravityCd), r2(p.powers.disruptedFor),
     r2(p.weapon.reloadTimer), r2(p.vel.x), r2(p.vel.y), r2(p.vel.z), r2(p.ext.x), r2(p.ext.z), r2(p.respawnTimer),
-    p.lastProcessedSeq,
+    p.lastProcessedSeq, encodeLoadout(p.loadout), encodeLoadout(p.nextLoadout), p.slot, p.cosmetic, p.arsenal,
   ];
 }
 
-const PK = { volt: 0, gravity: 1, storm: 2 } as const;
-export const PROJ_KINDS = ['volt', 'gravity', 'storm'] as const;
+const PK = { volt: 0, gravity: 1, storm: 2, mine: 3 } as const;
+export const PROJ_KINDS = ['volt', 'gravity', 'storm', 'mine'] as const;
+export const FIELD_KINDS = ['gravity', 'storm', 'mine'] as const;
 
 export function encodeProjectile(p: Projectile): number[] {
   return [p.id, PK[p.kind], p.team, r2(p.pos.x), r2(p.pos.y), r2(p.pos.z), r2(p.vel.x), r2(p.vel.y), r2(p.vel.z)];
 }
 export function encodeField(f: Field): number[] {
-  return [f.id, f.kind === 'gravity' ? 0 : 1, f.team, r2(f.pos.x), r2(f.pos.y), r2(f.pos.z), f.radius, r2(f.life), f.maxLife];
+  return [f.id, FIELD_KINDS.indexOf(f.kind), f.team, r2(f.pos.x), r2(f.pos.y), r2(f.pos.z), f.radius, r2(f.life), f.maxLife];
 }
 
 export function snapshot(game: Game, events: GameEvent[], withStats: boolean): Snapshot {
   const m = game.mode;
   return {
-    tick: game.tick, time: r3(game.time), phase: m.phase, timeLeft: r2(m.timeLeft), warmupLeft: r2(Math.max(0, m.warmupLeft)),
+    tick: game.tick, time: r3(game.time), phase: m.phase, timeLeft: r2(m.timeLeft), warmupLeft: r2(Math.max(0, m.warmupLeft)), loadoutLeft: r2(Math.max(0, m.loadoutLeft)),
     scores: [m.scores[0], m.scores[1]],
     players: game.players.map(encodePlayer),
     projectiles: game.projectiles.map(encodeProjectile),
@@ -171,7 +180,7 @@ export function sanitizeInput(c: unknown): InputCmd | null {
     moveX: num(o.moveX, -1, 1), moveZ: num(o.moveZ, -1, 1),
     yaw: num(o.yaw, -100, 100), pitch: num(o.pitch, -1.5, 1.5),
     jump: bool(o.jump), sprint: bool(o.sprint), aim: bool(o.aim), fire: bool(o.fire), reload: bool(o.reload),
-    volt: bool(o.volt), gravity: bool(o.gravity), fuse: bool(o.fuse),
+    volt: bool(o.volt), gravity: bool(o.gravity), fuse: bool(o.fuse), slot: o.slot === 1 ? 1 : 0,
     viewTick: typeof o.viewTick === 'number' && Number.isFinite(o.viewTick) ? Math.floor(o.viewTick) : undefined,
   };
 }

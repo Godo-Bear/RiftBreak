@@ -58,6 +58,14 @@ export const POWERS = {
     name: 'GRAVITY', cooldown: 12, speed: 26, life: 1.3, radius: 0.35,
     damage: 10, pullRadius: 7, pullDuration: 1.1, pullStrength: 24,
   },
+  /** PHASE DASH (Q slot alternative): horizontal burst applied as external velocity. */
+  dash: { name: 'PHASE DASH', cooldown: 7, impulse: 18 },
+  /** MEND (E slot alternative): instant heal for the caster and teammates in range. */
+  mend: { name: 'MEND', cooldown: 16, heal: 40, radius: 7 },
+  /** ARC MINE (Q slot): thrown, lands, arms, explodes when an enemy comes close. */
+  mine: { name: 'ARC MINE', cooldown: 14, speed: 16, life: 0.9, radius: 0.25, armTime: 0.8, trigger: 2.6, blastRadius: 4, damage: 70, minDamage: 25, lifetime: 30, maxPerPlayer: 2 },
+  /** SHROUD (E slot): near-invisibility beyond `range` metres; broken by firing or casting. */
+  shroud: { name: 'SHROUD', cooldown: 18, duration: 4, range: 7 },
   stormWell: {
     name: 'STORM WELL', cooldown: 20, speed: 24, life: 1.4, radius: 0.4,
     fieldRadius: 8, duration: 4, pullStrength: 9, chainInterval: 0.5,
@@ -65,10 +73,12 @@ export const POWERS = {
   },
 } as const;
 
-export const AMMO_STATION = { refill: 90, cooldown: 20, radius: 1.6 } as const;
+/** refillFrac: share of the weapon's full reserve restored per use. */
+export const AMMO_STATION = { refillFrac: 0.5, cooldown: 20, radius: 1.6 } as const;
 
 export const MODE_DEFAULTS = {
-  teamClash: { teamSize: 2, scoreLimit: 20, timeLimit: 480, warmup: 3 },
+  // loadout: seconds to pick a loadout before the countdown (skipped when everyone is ready / no humans)
+  teamClash: { teamSize: 2, scoreLimit: 20, timeLimit: 480, warmup: 3, loadout: 30 },
 } as const;
 
 export const TEAM_NAMES = ['VANGUARD', 'SPECTRE'] as const;

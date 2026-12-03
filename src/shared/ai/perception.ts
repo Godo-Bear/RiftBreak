@@ -82,7 +82,7 @@ export class Perception {
       const dx = e.pos.x - self.pos.x, dz = e.pos.z - self.pos.z, dy = e.pos.y - self.pos.y;
       const dist = Math.hypot(dx, dy, dz);
       let canSee = false;
-      if (dist <= prof.sightRange && !isConcealed(e)) {
+      if (dist <= prof.sightRange && !game.concealed(e, dist)) {
         const ang = Math.abs(wrapAngle(yawTo(self.pos.x, self.pos.z, e.pos.x, e.pos.z) - self.yaw));
         const vert = Math.atan2(dy, Math.hypot(dx, dz));
         const inFov = (ang <= halfFov && Math.abs(vert) < 1.1) || dist < 2.5;
@@ -175,6 +175,8 @@ export class Perception {
     const self = this.self;
     const eye = this.eyeTmp; eye.x = self.pos.x; eye.y = self.pos.y + PLAYER.eyeHeight; eye.z = self.pos.z;
     const t = this.tgtTmp; t.x = e.pos.x; t.y = e.pos.y + PLAYER.headY; t.z = e.pos.z;
+    // a SHROUDed target beyond its reveal range is lost, exactly as for a human looking at it
+    if (game.concealed(e, Math.hypot(e.pos.x - self.pos.x, e.pos.y - self.pos.y, e.pos.z - self.pos.z))) { m.visible = false; return false; }
     this.raysCast++;
     let ok = game.world.segmentClear(eye, t);
     if (!ok) { t.y = e.pos.y + 1.0; this.raysCast++; ok = game.world.segmentClear(eye, t); }
@@ -216,4 +218,3 @@ export class Perception {
 }
 
 /** Hook for future stealth abilities: concealed players cannot be seen by bots. */
-export function isConcealed(_p: Player): boolean { return false; }

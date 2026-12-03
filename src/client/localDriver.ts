@@ -7,15 +7,20 @@ import type { NavGrid } from '../shared/nav/navgrid';
 import { matchResult, rosterOf } from '../shared/net/protocol';
 import { Game } from '../shared/sim/game';
 import { teamClashConfig } from '../shared/sim/teamclash';
+import type { ModeId } from '../shared/modes';
 import type { Difficulty, InputCmd } from '../shared/sim/types';
 import { newViewPlayer, type ClientMatchState, type MatchDriver } from './state';
+import type { Loadout } from '../shared/loadout';
 
 export interface PracticeOptions {
+  mode?: ModeId;
   teamSize: number;
   difficulty: Difficulty;
   /** 'play' = you + bots, 'spectate' = bot-only match */
   role: 'play' | 'spectate';
   playerName: string;
+  loadout?: Loadout;
+  cosmetic?: number;
   timeLimit?: number;
   scoreLimit?: number;
 }
@@ -34,7 +39,7 @@ export class LocalDriver implements MatchDriver {
   private prev = new Map<number, Vec3>();
 
   constructor(opts: PracticeOptions, nav: NavGrid) {
-    const cfg = teamClashConfig(opts.teamSize, { ...(opts.timeLimit ? { timeLimit: opts.timeLimit } : {}), ...(opts.scoreLimit ? { scoreLimit: opts.scoreLimit } : {}) });
+    const cfg = teamClashConfig(opts.teamSize, { mode: opts.mode ?? 'clash', ...(opts.timeLimit ? { timeLimit: opts.timeLimit } : {}), ...(opts.scoreLimit ? { scoreLimit: opts.scoreLimit } : {}) });
     const seed = (Date.now() % 100000) + 1;
     this.game = new Game(NEXUS_09, cfg, seed, nav);
     let you = -1, bi = 0;
@@ -43,7 +48,7 @@ export class LocalDriver implements MatchDriver {
     for (const team of [0, 1]) {
       for (let i = 0; i < cfg.teamSize; i++) {
         if (team === 0 && i === 0 && opts.role === 'play') {
-          you = this.game.addPlayer({ name: opts.playerName, team, controller: 'human' }).id;
+          you = this.game.addPlayer({ name: opts.playerName, team, controller: 'human', loadout: opts.loadout, cosmetic: opts.cosmetic }).id;
           continue;
         }
         const slot = opts.role === 'play' && team === 0 ? i - 1 : i;
@@ -55,7 +60,7 @@ export class LocalDriver implements MatchDriver {
     this.bots = new BotManager(this.game, seed + 3);
     this.state = {
       info: { matchId: 'local', mapId: NEXUS_09.id, cfg, roster: rosterOf(this.game), you, private: true, botDifficulty: opts.difficulty, seed },
-      phase: 'warmup', timeLeft: cfg.timeLimit, warmupLeft: cfg.warmup, scores: [0, 0],
+      phase: this.game.mode.phase, timeLeft: cfg.timeLimit, warmupLeft: cfg.warmup, loadoutLeft: this.game.mode.loadoutLeft, scores: [0, 0],
       players: new Map(), projectiles: [], fields: [], stations: [], events: [], result: null, ping: 0,
     };
     for (const r of this.state.info.roster) this.state.players.set(r.id, newViewPlayer(r));
@@ -80,7 +85,7 @@ export class LocalDriver implements MatchDriver {
 
   private copy() {
     const g = this.game, s = this.state;
-    s.phase = g.mode.phase; s.timeLeft = g.mode.timeLeft; s.warmupLeft = Math.max(0, g.mode.warmupLeft);
+    s.phase = g.mode.phase; s.timeLeft = g.mode.timeLeft; s.warmupLeft = Math.max(0, g.mode.warmupLeft); s.loadoutLeft = Math.max(0, g.mode.loadoutLeft);
     s.scores = [g.mode.scores[0], g.mode.scores[1]];
     s.stations = g.stationCd.slice();
     for (const p of g.players) {
@@ -88,11 +93,12 @@ export class LocalDriver implements MatchDriver {
       v.pos.x = p.pos.x; v.pos.y = p.pos.y; v.pos.z = p.pos.z;
       v.vel.x = p.vel.x; v.vel.y = p.vel.y; v.vel.z = p.vel.z;
       v.yaw = p.yaw; v.pitch = p.pitch; v.health = p.health; v.alive = p.alive; v.grounded = p.grounded;
-      v.sprinting = p.sprinting; v.aiming = p.aiming; v.firing = p.input.fire && p.weapon.ammo > 0 && p.weapon.reloadTimer <= 0;
+      v.sprinting = p.sprinting; v.aiming = p.aiming; v.firing = p.input.fire && (p.weapon.ammo > 0 || g.activeWeapon(p).melee) && p.weapon.reloadTimer <= 0;
       v.spawnProtect = p.spawnProtect > 0;
       v.ammo = p.weapon.ammo; v.reserve = p.weapon.reserve; v.reloadTimer = p.weapon.reloadTimer;
       v.voltCd = p.powers.voltCd; v.gravityCd = p.powers.gravityCd; v.disrupted = p.powers.disruptedFor; v.respawnTimer = p.respawnTimer;
       v.botControlled = p.controller === 'bot'; v.connected = p.connected;
+      v.loadout = p.loadout; v.nextLoadout = p.nextLoadout; v.slot = p.slot; v.ready = p.ready; v.cloaked = p.powers.cloakFor > 0; v.cosmetic = p.cosmetic; v.arsenal = p.arsenal;
       v.kills = p.stats.kills; v.deaths = p.stats.deaths; v.assists = p.stats.assists; v.score = p.stats.score; v.damage = p.stats.damage;
     }
     s.projectiles = g.projectiles.map((p) => ({ id: p.id, kind: p.kind, team: p.team, pos: { ...p.pos }, vel: { ...p.vel } }));
@@ -109,6 +115,13 @@ export class LocalDriver implements MatchDriver {
     out.x = lerp(pv.x, p.pos.x, a); out.y = lerp(pv.y, p.pos.y, a); out.z = lerp(pv.z, p.pos.z, a);
     return out;
   }
+
+  setLoadout(l: Loadout, cosmetic?: number) {
+    if (this.localId < 0) return;
+    this.game.setLoadout(this.localId, l);
+    if (cosmetic !== undefined) this.game.setCosmetic(this.localId, cosmetic);
+  }
+  setReady(ready: boolean) { if (this.localId >= 0) this.game.setReady(this.localId, ready); }
 
   leave() {}
 }

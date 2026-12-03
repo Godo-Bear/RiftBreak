@@ -1,4 +1,5 @@
 import type { Difficulty } from '../sim/types';
+import type { ModeId } from '../modes';
 import { planFromAssignments, type MatchPlan } from './matchmaker';
 
 export type LobbyRole = 0 | 1 | 'spectator';
@@ -11,6 +12,7 @@ export interface LobbyState {
   teamSize: number;
   botDifficulty: Difficulty;
   fillBots: boolean;
+  mode: ModeId;
   members: LobbyMember[];
 }
 
@@ -24,7 +26,7 @@ export class Lobby {
   private botCounter = 0;
 
   constructor(code: string, host: string, hostName: string, teamSize = 2, botDifficulty: Difficulty = 'normal') {
-    this.state = { code, host, teamSize, botDifficulty, fillBots: true, members: [{ clientId: host, name: hostName, role: 0 }] };
+    this.state = { code, host, teamSize, botDifficulty, fillBots: true, mode: 'clash', members: [{ clientId: host, name: hostName, role: 0 }] };
   }
 
   join(clientId: string, name: string): string | null {
@@ -56,7 +58,7 @@ export class Lobby {
     return null;
   }
 
-  configure(clientId: string, cfg: { teamSize?: number; botDifficulty?: Difficulty; fillBots?: boolean }): string | null {
+  configure(clientId: string, cfg: { teamSize?: number; botDifficulty?: Difficulty; fillBots?: boolean; mode?: ModeId }): string | null {
     if (clientId !== this.state.host) return 'Only the host can change settings';
     if (cfg.teamSize !== undefined) {
       const size = Math.max(1, Math.min(5, Math.floor(cfg.teamSize)));
@@ -65,6 +67,7 @@ export class Lobby {
     }
     if (cfg.botDifficulty) this.state.botDifficulty = cfg.botDifficulty;
     if (cfg.fillBots !== undefined) this.state.fillBots = cfg.fillBots;
+    if (cfg.mode) this.state.mode = cfg.mode;
     return null;
   }
 
@@ -77,7 +80,7 @@ export class Lobby {
     if (!s.fillBots && players.length === 0) return 'Nobody is playing';
     const humans = players.map((m) => ({ clientId: m.clientId, name: m.name, team: m.role }));
     const spectators = s.members.filter((m) => m.role === 'spectator').map((m) => m.clientId);
-    return planFromAssignments(s.teamSize, humans, s.botDifficulty, true, spectators, () => this.botCounter++, s.fillBots);
+    return planFromAssignments(s.teamSize, humans, s.botDifficulty, true, spectators, () => this.botCounter++, s.fillBots, s.mode);
   }
 }
 

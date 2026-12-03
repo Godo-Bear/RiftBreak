@@ -24,6 +24,11 @@ export class InputManager {
   private sprintToggle = false;
   private padPrev: boolean[] = [];
   lastDevice: 'kbm' | 'pad' | 'touch' = 'kbm';
+  /** Selected weapon slot (0 primary, 1 secondary). */
+  slot = 0;
+  private lockedAt = 0;
+  /** Optical zoom of the current sight: look sensitivity is divided by it so aiming stays precise. */
+  zoom = 1;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.touchMode = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -31,6 +36,10 @@ export class InputManager {
     addEventListener('keydown', (e) => {
       if (e.code === 'Tab') { e.preventDefault(); this.scoreboard = true; }
       if (e.code === 'Escape' && this.enabled) this.onPause?.();
+      if (this.enabled && !e.repeat) {
+        if (e.code === 'Digit1') this.slot = 0;
+        else if (e.code === 'Digit2') this.slot = 1;
+      }
       this.keys.add(e.code); this.lastDevice = 'kbm';
     });
     addEventListener('keyup', (e) => { this.keys.delete(e.code); if (e.code === 'Tab') this.scoreboard = false; });
@@ -43,13 +52,17 @@ export class InputManager {
     });
     addEventListener('mouseup', (e) => { if (e.button === 0) this.mouse.left = false; if (e.button === 2) this.mouse.right = false; });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    addEventListener('wheel', (e) => { if (this.enabled && this.locked && Math.abs(e.deltaY) > 2) this.slot = 1 - this.slot; }, { passive: true });
     addEventListener('mousemove', (e) => {
       if (!this.locked || !this.enabled) return;
-      const s = 0.0022 * this.settings.sensitivity;
+      // browsers can report one huge bogus delta right after pointer lock engages: drop it
+      if (performance.now() - this.lockedAt < 120 || Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;
+      const s = (0.0022 * this.settings.sensitivity) / this.zoom;
       this.yaw = wrapAngle(this.yaw - e.movementX * s);
       this.pitch = clamp(this.pitch - e.movementY * s * (this.settings.invertY ? -1 : 1), -1.45, 1.45);
     });
     document.addEventListener('pointerlockchange', () => {
+      if (this.locked) this.lockedAt = performance.now();
       if (!this.locked && this.enabled && !this.touchMode) this.onPause?.();
     });
   }
@@ -83,11 +96,12 @@ export class InputManager {
       if (any) this.lastDevice = 'pad';
       mx += lx; mz -= ly;
       const curve = (v: number) => Math.sign(v) * v * v;
-      const ls = 3.2 * this.settings.padSensitivity * (b(6) ? 0.55 : 1);
+      const ls = (3.2 * this.settings.padSensitivity * (b(6) ? 0.55 : 1)) / this.zoom;
       this.yaw = wrapAngle(this.yaw - curve(rx) * ls * dt);
       this.pitch = clamp(this.pitch - curve(ry) * ls * 0.75 * dt * (this.settings.invertY ? -1 : 1), -1.45, 1.45);
       fire ||= gp.buttons[7]?.value > 0.4; aim ||= gp.buttons[6]?.value > 0.4;
-      jump ||= b(0); reload ||= b(2); volt ||= b(4); gravity ||= b(5); fuse ||= b(3); sprint ||= b(10);
+      jump ||= b(0); reload ||= b(2); volt ||= b(4); gravity ||= b(5); fuse ||= b(12); sprint ||= b(10);
+      if (b(3) && !this.padPrev[3]) this.slot = 1 - this.slot; // Y swaps weapons
       if (b(8) !== this.scoreboard && (b(8) || this.padPrev[8])) this.scoreboard = b(8);
       if (b(9) && !this.padPrev[9]) this.onPause?.();
       this.padPrev = gp.buttons.map((x) => x.pressed);
@@ -99,12 +113,13 @@ export class InputManager {
       const t = this.touchBtn;
       fire ||= !!t.fire; aim ||= !!t.aim; jump ||= !!t.jump; reload ||= !!t.reload;
       volt ||= !!t.volt; gravity ||= !!t.gravity; fuse ||= !!t.fuse;
+      if (t.swap) { this.slot = 1 - this.slot; t.swap = false; }
       sprint ||= this.sprintToggle && mz > 0.5;
     }
     c.moveX = clamp(mx, -1, 1); c.moveZ = clamp(mz, -1, 1);
     c.yaw = this.yaw; c.pitch = this.pitch;
     c.fire = fire; c.aim = aim; c.jump = jump; c.sprint = sprint; c.reload = reload;
-    c.volt = volt; c.gravity = gravity; c.fuse = fuse;
+    c.volt = volt; c.gravity = gravity; c.fuse = fuse; c.slot = this.slot;
     return c;
   }
 
@@ -117,8 +132,8 @@ export class InputManager {
     const btns: [string, string, string, string][] = [
       ['fire', 'FIRE', 'right:7vw;bottom:14vh', 'fire'], ['aim', 'AIM', 'right:calc(7vw + 100px);bottom:8vh', ''],
       ['jump', 'JUMP', 'right:calc(7vw + 6px);bottom:calc(14vh + 100px)', ''], ['reload', 'RLD', 'right:calc(7vw + 100px);bottom:calc(8vh + 80px)', ''],
-      ['volt', 'VOLT', 'right:calc(7vw + 190px);bottom:calc(8vh + 20px)', ''], ['gravity', 'GRAV', 'right:calc(7vw + 190px);bottom:calc(8vh + 100px)', ''],
-      ['fuse', 'STORM', 'right:calc(7vw + 110px);bottom:calc(8vh + 160px)', ''], ['sprint', 'RUN', 'left:calc(6vw + 160px);bottom:8vh', ''],
+      ['volt', 'PWR Q', 'right:calc(7vw + 190px);bottom:calc(8vh + 20px)', ''], ['gravity', 'PWR E', 'right:calc(7vw + 190px);bottom:calc(8vh + 100px)', ''],
+      ['fuse', 'STORM', 'right:calc(7vw + 110px);bottom:calc(8vh + 160px)', ''], ['swap', 'SWAP', 'right:calc(7vw + 20px);bottom:calc(14vh + 180px)', ''], ['sprint', 'RUN', 'left:calc(6vw + 160px);bottom:8vh', ''],
     ];
     for (const [id, label, pos, cls] of btns) {
       const b = document.createElement('div');
@@ -151,7 +166,7 @@ export class InputManager {
     look.addEventListener('touchmove', (e) => {
       for (const t of Array.from(e.changedTouches)) {
         if (t.identifier !== lookId) continue;
-        const s = 0.006 * this.settings.sensitivity;
+        const s = (0.006 * this.settings.sensitivity) / this.zoom;
         this.yaw = wrapAngle(this.yaw - (t.clientX - lx) * s);
         this.pitch = clamp(this.pitch - (t.clientY - ly) * s * (this.settings.invertY ? -1 : 1), -1.45, 1.45);
         lx = t.clientX; ly = t.clientY;

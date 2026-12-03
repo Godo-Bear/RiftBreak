@@ -1,4 +1,6 @@
 import type { Difficulty, Personality } from '../sim/types';
+import type { EAbility, GearId, Loadout, QAbility, WeaponId } from '../loadout';
+import type { Rng } from '../rng';
 
 /**
  * Difficulty only changes how a bot perceives, reacts, aims and decides.
@@ -101,4 +103,27 @@ const CALLSIGNS = [
 
 export function botName(index: number): string {
   return CALLSIGNS[index % CALLSIGNS.length] + (index >= CALLSIGNS.length ? `-${Math.floor(index / CALLSIGNS.length) + 1}` : '');
+}
+
+/** Loadout a bot picks for its personality (with some variety). Bots never get options humans lack. */
+export function botLoadout(p: Personality, rng: Rng): Loadout {
+  const pick = <T,>(a: T, b: T, chanceA: number) => (rng.next() < chanceA ? a : b);
+  switch (p) {
+    case 'assault': return {
+      primary: pick<WeaponId>('bv12', pick<WeaponId>('rk9', 'hx2', 0.7), 0.4), secondary: pick<WeaponId>('knife', 'p4', 0.6),
+      q: pick<QAbility>('dash', 'volt', 0.6), e: pick<EAbility>('gravity', 'shroud', 0.7), gear: pick<GearId>('stride', 'hands', 0.6),
+    };
+    case 'defender': return {
+      primary: pick<WeaponId>('ls3', pick<WeaponId>('bx3', 'vk7', 0.5), 0.55), secondary: pick<WeaponId>('p4', 'rk9', 0.6),
+      q: pick<QAbility>('mine', 'volt', 0.5), e: pick<EAbility>('gravity', 'mend', 0.8), gear: 'mags',
+    };
+    case 'tactical': return {
+      primary: pick<WeaponId>('vk7', pick<WeaponId>('bx3', 'rk9', 0.5), 0.5), secondary: pick<WeaponId>('knife', 'p4', 0.5),
+      q: pick<QAbility>('volt', 'dash', 0.7), e: pick<EAbility>('gravity', 'shroud', 0.6), gear: 'hands',
+    };
+    default: return {
+      primary: pick<WeaponId>('vk7', 'hx2', 0.7), secondary: pick<WeaponId>('p4', 'knife', 0.5),
+      q: pick<QAbility>('volt', 'mine', 0.7), e: pick<EAbility>('mend', 'gravity', 0.7), gear: 'stim',
+    };
+  }
 }

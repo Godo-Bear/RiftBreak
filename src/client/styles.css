@@ -124,7 +124,7 @@ input[type=range] { accent-color: var(--blue); width: 180px; }
 /* scoreboard */
 .scoreboard { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); width: min(820px, 96vw); background: var(--panel); border: 1px solid var(--line); padding: 16px 18px; display: none; }
 .scoreboard.on { display: block; }
-.scoreboard h3 { margin: 0 0 6px; letter-spacing: 0.25em; font-size: 14px; display: flex; justify-content: space-between; }
+.scoreboard h3 { margin: 0 0 6px; letter-spacing: 0.25em; font-size: 14px; display: flex; justify-content: space-between; gap: 12px; }
 .scoreboard table { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-size: 15px; }
 .scoreboard th { text-align: right; font-size: 11px; color: var(--dim); letter-spacing: 0.2em; font-weight: 600; padding: 2px 8px; }
 .scoreboard th:first-child, .scoreboard td:first-child { text-align: left; }
@@ -132,6 +132,7 @@ input[type=range] { accent-color: var(--blue); width: 180px; }
 .scoreboard td:first-child { font-family: var(--font); font-size: 16px; }
 .scoreboard tr.me td { background: rgba(255,255,255,0.07); }
 .scoreboard tr.dead td { opacity: 0.5; }
+.scoreboard.results { position: static; transform: none; width: auto; border: 0; background: none; padding: 0; }
 .scoreboard .comp { font-size: 12px; color: var(--dim); letter-spacing: 0.14em; }
 
 /* touch controls */
@@ -143,6 +144,50 @@ input[type=range] { accent-color: var(--blue); width: 180px; }
 .touch .tbtn.fire { width: 86px; height: 86px; right: 7vw; bottom: 14vh; border-color: rgba(255,122,26,0.8); }
 .touch .tbtn.on { background: rgba(255,255,255,0.25); }
 .pause-btn { position: absolute; top: 10px; left: 10px; width: 44px; height: 44px; background: var(--panel); border: 1px solid var(--line); color: #fff; font-size: 18px; }
+
+/* loadout weapons / abilities / modes */
+.power.dash { color: #7fd0ff; } .power.mine { color: #ff7a4a; } .power.mend { color: #5dffa0; } .power.shroud { color: #c8d8ff; }
+.power .ico > span svg { position: absolute; inset: 9px; width: 40px; height: 40px; }
+.slots { position: absolute; right: 22px; bottom: 128px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; font-size: 13px; letter-spacing: 0.16em; }
+.slots div { padding: 3px 10px; background: rgba(0,0,0,0.45); color: var(--dim); border-right: 3px solid transparent; }
+.slots div.on { color: #fff; border-right-color: var(--orange); background: rgba(255,122,26,0.18); }
+.slots .k { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); padding: 0 4px; margin-right: 8px; }
+.arsenal { position: absolute; top: 86px; left: 50%; transform: translateX(-50%); font-size: 12px; letter-spacing: 0.2em; color: #ffd34d; text-align: center; }
+.arsenal div { display: flex; gap: 3px; margin-top: 4px; }
+.arsenal i { font-style: normal; font-size: 10px; letter-spacing: 0.05em; padding: 2px 5px; background: rgba(0,0,0,0.5); color: var(--dim); }
+.arsenal i.done { color: #555; text-decoration: line-through; } .arsenal i.cur { color: #000; background: #ffd34d; }
+/* scope: everything outside the lens is black; fine crosshair inside */
+.scope-ov { position: absolute; inset: 0; display: none; }
+.scope-ov.on { display: block; }
+.scope-ov .lens { position: absolute; left: 50%; top: 50%; width: min(86vh, 86vw); height: min(86vh, 86vw); transform: translate(-50%, -50%); border-radius: 50%;
+  box-shadow: 0 0 0 200vmax #000, inset 0 0 60px 20px rgba(0,0,0,0.85);
+  background: linear-gradient(#000, #000) 50% 50% / 1px 100% no-repeat, linear-gradient(#000, #000) 50% 50% / 100% 1px no-repeat,
+              radial-gradient(circle, rgba(255,60,60,0.95) 0 2px, transparent 3px); }
+
+/* loadout selection */
+.loadout { width: min(1100px, 96vw); max-height: 94vh; overflow: auto; }
+.loadout .head { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 12px; }
+.loadout .timer { font-family: var(--mono); font-size: 34px; color: var(--orange); }
+.loadout .cols { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; }
+.loadout h3 { font-size: 12px; letter-spacing: 0.28em; color: var(--dim); margin: 12px 0 6px; font-weight: 600; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.card { text-align: left; background: rgba(0,0,0,0.35); border: 1px solid var(--line); color: var(--text); padding: 8px 10px; cursor: pointer; font-family: var(--font); position: relative; }
+.card b { display: block; font-size: 15px; letter-spacing: 0.08em; }
+.card span { display: block; font-size: 11px; color: var(--dim); letter-spacing: 0.04em; line-height: 1.35; }
+.card.on { border-color: var(--orange); background: rgba(255,122,26,0.16); }
+.card.locked { opacity: 0.5; } .card.locked::after { content: attr(data-price); position: absolute; right: 8px; top: 8px; font-size: 11px; color: #ffd34d; font-family: var(--mono); }
+.card:focus-visible { outline: 1px solid var(--blue); }
+.stat { display: grid; grid-template-columns: 90px 1fr; gap: 4px 8px; font-size: 12px; color: var(--dim); align-items: center; }
+.stat .bar { height: 5px; background: rgba(255,255,255,0.1); } .stat .bar i { display: block; height: 100%; background: var(--blue); }
+.credits { font-family: var(--mono); color: #ffd34d; }
+.tiers { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; }
+.tier { border: 1px solid var(--line); padding: 8px; font-size: 12px; background: rgba(0,0,0,0.3); }
+.tier b { display: block; font-size: 11px; letter-spacing: 0.2em; color: var(--dim); }
+.tier.got { border-color: var(--good); } .tier.claim { border-color: #ffd34d; box-shadow: inset 0 0 12px rgba(255,211,77,0.25); }
+.xpbar { height: 8px; background: rgba(255,255,255,0.1); margin: 6px 0 12px; } .xpbar i { display: block; height: 100%; background: linear-gradient(90deg, var(--blue), #ffd34d); }
+.swatch { display: inline-block; width: 14px; height: 14px; vertical-align: middle; margin-right: 6px; border: 1px solid rgba(255,255,255,0.3); }
+.ready-list { font-size: 13px; color: var(--dim); }
+@media (max-width: 760px) { .loadout .cols { grid-template-columns: 1fr; } .slots { bottom: auto; top: 120px; } }
 
 @media (max-width: 760px) {
   .menu { grid-template-columns: 1fr; gap: 14px; }

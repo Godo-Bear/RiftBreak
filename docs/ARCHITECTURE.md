@@ -4,6 +4,9 @@
 src/
   shared/              deterministic game code, used by server, offline play and client prediction
     config.ts          every gameplay number (player, rifle, powers, modes). Difficulty never touches these.
+    loadout.ts         weapons (stats, sights, prices), Q/E powers, gear, loadout encoding + validation
+    modes.ts           mode rule sets (Team Clash, Arsenal Run, Low-G, Overcharge) and the Arsenal ladder
+    cosmetics.ts       weapon skins, armour, reticles (visual only) + compact network encoding
     math.ts, rng.ts    vector helpers, ray tests, seeded RNG (mulberry32)
     map/               MapDef types + NEXUS-09 layout (pure data)
     world/world.ts     static collision: AABB solids + wedge ramps, ground/ceiling queries, raycasts
@@ -23,8 +26,15 @@ tests/                 vitest suites
 * Fixed 30 Hz tick (`TICK_DT`). `Game.step()` consumes one `InputCmd` per player and emits `GameEvent`s.
 * **Humans and bots produce the same `InputCmd`.** The simulation cannot tell them apart, so bots
   get no hidden advantages: same movement, magazine, reload time, cooldowns, damage and hitboxes.
-* Rifle (VK-7) is hitscan with spread/bloom; VOLT and GRAVITY are projectiles; pressing both (or F)
-  fuses them into STORM WELL (gravity pull field + periodic chain lightning, 4 s).
+* Guns are hitscan with spread/bloom (pellets for the shotgun, bursts, semi-auto latch, melee for the knife);
+  each player has two weapon slots with draw times on swap. VOLT, GRAVITY and ARC MINE are projectiles; DASH,
+  MEND and SHROUD are instant. VOLT + GRAVITY fuse into STORM WELL (pull field + chain lightning, 4 s).
+* Match phases: `loadout` (30 s, skipped when every connected human is ready; players frozen at spawn and a
+  chosen loadout applies at once) → `warmup` (3 s) → `live` → `ended`. Mid-match loadout changes apply at respawn.
+* Modes only change numbers the shared sim already uses (gravity multiplier — also used by client prediction —
+  ability cooldown multiplier, win condition), so every mode is server-authoritative and bot-compatible.
+* Client progression (`src/client/progress.ts`): credits / XP / owned items / Rift Pass in `localStorage`.
+  Without accounts the server cannot verify ownership; it only enforces legal loadouts (`decodeLoadout`).
 * Friendly fire is blocked in `damage()` and counted in `game.diag.friendlyDamageAttempts`.
   `diag.shotsThroughWalls` counts any hitscan hit whose segment is obstructed (always expected 0).
 
@@ -53,9 +63,9 @@ and decision quality — **never** health, damage, ammo or cooldowns (`profiles.
 * Messages are JSON over WebSocket (`/ws`). `/health` returns server status.
 
 ## Matchmaking
-`Matchmaker` waits for real players first; when a queue has enough humans for two full teams the match starts
+Queues are separate per team size *and* mode. `Matchmaker` waits for real players first; when a queue has enough humans for two full teams the match starts
 at once, otherwise after `fillDelay` (default 12 s, `FILL_DELAY` env) humans are split across teams and bots fill
-the rest. Private `Lobby`: host sets team size (1–5), bot difficulty and bot fill; members choose a team or spectate;
+the rest. Private `Lobby`: host sets mode, team size (1–5), bot difficulty and bot fill; members choose a team or spectate;
 everyone spectating gives a bot-only match. Offline practice runs the same code in the browser (`LocalDriver`).
 
 ## Cloudflare hosting

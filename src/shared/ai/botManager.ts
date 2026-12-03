@@ -1,9 +1,11 @@
+import { encodeCosmetic } from '../cosmetics';
 import { TICK_DT } from '../config';
 import { Rng } from '../rng';
 import type { Game } from '../sim/game';
 import { BotBrain } from './bot';
 import { MapKnowledge } from './mapKnowledge';
 import { TeamBrain } from './teamBrain';
+import { botLoadout } from './profiles';
 
 /**
  * Runs the AI for every bot-controlled slot in a Game. Only the authority
@@ -16,6 +18,7 @@ export class BotManager {
   readonly teams: [TeamBrain, TeamBrain] = [new TeamBrain(0), new TeamBrain(1)];
   private rng: Rng;
   private phase = 0;
+  private equipped = new Set<number>();
   /** Accumulated AI cost in milliseconds (for profiling). */
   aiMs = 0;
   ticks = 0;
@@ -28,6 +31,11 @@ export class BotManager {
   /** Create brains for bot-controlled slots, drop brains for slots a human took back. */
   sync() {
     for (const p of this.game.players) {
+      // bot slots choose a loadout once (a bot substituting for a human keeps the human's loadout)
+      if (p.isBotSlot && !this.equipped.has(p.id)) { this.equipped.add(p.id); this.game.setLoadout(p.id, botLoadout(p.personality, this.rng));
+        // visual variety only; derived from the id so it never disturbs the AI's random stream
+        this.game.setCosmetic(p.id, encodeCosmetic((p.id * 5) % 7, (p.id * 3) % 7));
+      }
       if (p.controller === 'bot' && !this.brains.has(p.id)) {
         // golden-ratio phase spreads perception / decision work across ticks
         this.phase = (this.phase + 0.618) % 1;

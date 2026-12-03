@@ -1,4 +1,5 @@
 import type { Vec3 } from '../math';
+import type { Loadout } from '../loadout';
 
 /**
  * One frame of player intent. Humans (keyboard/mouse, controller, touch) and bots
@@ -20,6 +21,8 @@ export interface InputCmd {
   gravity: boolean;
   /** Explicit fusion key (both VOLT and GRAVITY must be ready). */
   fuse: boolean;
+  /** Selected weapon slot: 0 primary, 1 secondary. */
+  slot: number;
   /** Server tick the client was viewing (for lag compensation). */
   viewTick?: number;
 }
@@ -27,7 +30,7 @@ export interface InputCmd {
 export const emptyInput = (): InputCmd => ({
   seq: 0, moveX: 0, moveZ: 0, yaw: 0, pitch: 0,
   jump: false, sprint: false, aim: false, fire: false, reload: false,
-  volt: false, gravity: false, fuse: false,
+  volt: false, gravity: false, fuse: false, slot: 0,
 });
 
 export type ControllerKind = 'human' | 'bot';
@@ -40,18 +43,26 @@ export interface WeaponState {
   reloadTimer: number; // >0 while reloading
   fireTimer: number;   // time until next shot allowed
   bloom: number;       // current extra spread (deg)
+  /** Semi-auto weapons: set when a shot fired, cleared when the trigger is released. */
+  latched: boolean;
+  /** Rounds left in the current burst (burst weapons). */
+  burstLeft: number;
 }
 
 export interface PowerState {
+  /** Cooldown of the Q slot ability (VOLT or PHASE DASH). */
   voltCd: number;
+  /** Cooldown of the E slot ability (GRAVITY or MEND). */
   gravityCd: number;
   disruptedFor: number;
+  /** Remaining SHROUD time. */
+  cloakFor: number;
 }
 
 export interface PlayerStats {
   kills: number; deaths: number; assists: number;
   damage: number; shots: number; hits: number;
-  voltUsed: number; gravityUsed: number; stormUsed: number;
+  voltUsed: number; gravityUsed: number; stormUsed: number; dashUsed: number; mendUsed: number; mineUsed: number; shroudUsed: number;
   score: number;
 }
 
@@ -68,6 +79,16 @@ export interface Player {
   connected: boolean;
   personality: Personality;
   difficulty: Difficulty;
+  /** Active loadout (applied at spawn). */
+  loadout: Loadout;
+  /** Loadout to use from the next spawn on. */
+  nextLoadout: Loadout;
+  /** Ready during the loadout phase. */
+  ready: boolean;
+  /** Arsenal Run ladder stage (0 in other modes). */
+  arsenal: number;
+  /** Visual-only cosmetics code (see shared/cosmetics). */
+  cosmetic: number;
 
   pos: Vec3;
   vel: Vec3;
@@ -87,7 +108,12 @@ export interface Player {
   lastAttacker: number;
   recentAttackers: Map<number, number>; // attacker id -> time, for assists
 
+  /** Active weapon (always one of `weapons`). */
   weapon: WeaponState;
+  /** Per-slot weapon state: [primary, secondary]. */
+  weapons: [WeaponState, WeaponState];
+  /** Active slot (0 primary, 1 secondary). */
+  slot: number;
   powers: PowerState;
   stats: PlayerStats;
   input: InputCmd;
@@ -95,7 +121,7 @@ export interface Player {
   lastProcessedSeq: number;
 }
 
-export type ProjectileKind = 'volt' | 'gravity' | 'storm';
+export type ProjectileKind = 'volt' | 'gravity' | 'storm' | 'mine';
 
 export interface Projectile {
   id: number;
@@ -109,7 +135,7 @@ export interface Projectile {
 
 export interface Field {
   id: number;
-  kind: 'gravity' | 'storm';
+  kind: 'gravity' | 'storm' | 'mine';
   owner: number;
   team: number;
   pos: Vec3;
@@ -124,14 +150,17 @@ export type GameEvent =
   | { t: 'hit'; attacker: number; target: number; dmg: number; head: boolean; src: string }
   | { t: 'kill'; killer: number; victim: number; src: string; assist: number }
   | { t: 'cast'; id: number; kind: ProjectileKind; pos: Vec3 }
-  | { t: 'burst'; kind: 'volt' | 'gravity' | 'storm'; pos: Vec3; owner: number }
+  | { t: 'ability'; id: number; kind: 'dash' | 'mend' | 'shroud'; pos: Vec3 }
+  | { t: 'burst'; kind: 'volt' | 'gravity' | 'storm' | 'mine'; pos: Vec3; owner: number }
   | { t: 'chain'; owner: number; pts: Vec3[] }
   | { t: 'disrupt'; target: number }
   | { t: 'reload'; id: number }
+  | { t: 'swap'; id: number; slot: number }
   | { t: 'spawn'; id: number }
   | { t: 'ammo'; id: number }
   | { t: 'sound'; kind: 'gunshot' | 'explosion' | 'footstep'; pos: Vec3; src: number; team: number }
   | { t: 'takeover'; id: number; by: ControllerKind }
-  | { t: 'match'; phase: MatchPhase };
+  | { t: 'match'; phase: MatchPhase }
+  | { t: 'arsenal'; id: number; level: number };
 
-export type MatchPhase = 'warmup' | 'live' | 'ended';
+export type MatchPhase = 'loadout' | 'warmup' | 'live' | 'ended';

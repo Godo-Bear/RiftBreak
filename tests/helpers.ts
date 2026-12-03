@@ -1,4 +1,5 @@
-import { POWERS, PLAYER, RIFLE } from '../src/shared/config';
+import { POWERS, PLAYER } from '../src/shared/config';
+import { magSize, WEAPONS } from '../src/shared/loadout';
 import { createHeadlessMatch, type SlotSpec } from '../src/shared/match/headless';
 import { PERSONALITIES } from '../src/shared/ai/profiles';
 import type { Difficulty } from '../src/shared/sim/types';
@@ -9,6 +10,8 @@ export interface Violations {
   castOnCooldown: number;
   friendlyHits: number;
   embedded: number;
+  swaps: number;
+  killsBySrc: Record<string, number>;
   outOfBounds: number;
   fellThrough: number;
 }
@@ -21,7 +24,7 @@ export function runBotMatch(o: { size: number; dA?: Difficulty; dB?: Difficulty;
     for (let i = 0; i < o.size; i++) slots.push({ team: 1, kind: 'bot', difficulty: o.dB ?? o.dA ?? 'normal', personality: PERSONALITIES[(i + 2) % 4] });
   }
   const { game, bots } = createHeadlessMatch({ slots, seed: o.seed, cfg: { teamSize: o.size, timeLimit: o.seconds, scoreLimit: 999 } });
-  const v: Violations = { firedWithEmptyMag: 0, ammoOverMag: 0, castOnCooldown: 0, friendlyHits: 0, embedded: 0, outOfBounds: 0, fellThrough: 0 };
+  const v: Violations = { firedWithEmptyMag: 0, ammoOverMag: 0, castOnCooldown: 0, friendlyHits: 0, embedded: 0, outOfBounds: 0, fellThrough: 0, swaps: 0, killsBySrc: {} };
   const lastCast = new Map<string, number>();
   const prevAmmo = new Map<number, number>();
   const b = game.map.bounds;
@@ -32,7 +35,9 @@ export function runBotMatch(o: { size: number; dA?: Difficulty; dB?: Difficulty;
     game.step();
     ticks++;
     for (const e of game.events) {
-      if (e.t === 'shot' && (prevAmmo.get(e.id) ?? 0) <= 0) v.firedWithEmptyMag++;
+      if (e.t === 'swap') v.swaps++;
+      if (e.t === 'kill') v.killsBySrc[e.src] = (v.killsBySrc[e.src] ?? 0) + 1;
+      if (e.t === 'shot' && (prevAmmo.get(e.id) ?? 0) <= 0 && !game.activeWeapon(game.get(e.id)!).melee) v.firedWithEmptyMag++;
       if (e.t === 'hit') { const a = game.get(e.attacker), t = game.get(e.target); if (a && t && a.team === t.team && a.id !== t.id) v.friendlyHits++; }
       if (e.t === 'cast') {
         // a fused cast (storm) consumes both cooldowns, so track per power slot
@@ -46,7 +51,7 @@ export function runBotMatch(o: { size: number; dA?: Difficulty; dB?: Difficulty;
       }
     }
     for (const p of game.players) {
-      if (p.weapon.ammo > RIFLE.magSize || p.weapon.reserve > RIFLE.reserveAmmo) v.ammoOverMag++;
+      if (p.weapon.ammo > magSize(p.loadout, p.slot) || p.weapon.reserve > WEAPONS[p.slot ? p.loadout.secondary : p.loadout.primary].reserveAmmo) v.ammoOverMag++;
       if (!p.alive) continue;
       if (cylinderInBox(game.map.solids, p.pos.x, p.pos.y, p.pos.z)) v.embedded++;
       if (p.pos.x < b.minX || p.pos.x > b.maxX || p.pos.z < b.minZ || p.pos.z > b.maxZ) v.outOfBounds++;

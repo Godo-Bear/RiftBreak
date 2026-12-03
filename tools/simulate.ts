@@ -31,7 +31,7 @@ for (const p of game.players) {
   const acc = p.stats.shots ? ((p.stats.hits / p.stats.shots) * 100).toFixed(1) : '-';
   const react = b.stats.reactionSamples.length ? (b.stats.reactionSamples.reduce((a, c) => a + c, 0) / b.stats.reactionSamples.length).toFixed(2) : '-';
   const gt = Object.entries(b.stats.goalTime).filter(([, v]) => v > 1).map(([k, v]) => `${k}:${v.toFixed(0)}`).join(' ');
-  console.log(`T${p.team} ${p.name.padEnd(9)} ${p.personality.padEnd(8)} ${p.difficulty.padEnd(6)} K${p.stats.kills} D${p.stats.deaths} A${p.stats.assists} acc ${acc}% react ${react}s ` +
-    `V${p.stats.voltUsed} G${p.stats.gravityUsed} S${p.stats.stormUsed} rel ${b.stats.reloads} noLos ${b.stats.shotsWithoutLos} ` +
+  console.log(`T${p.team} ${p.name.padEnd(9)} ${p.personality.padEnd(8)} ${p.difficulty.padEnd(6)} ${p.loadout.primary}+${p.loadout.secondary}/${p.loadout.q}/${p.loadout.e} K${p.stats.kills} D${p.stats.deaths} A${p.stats.assists} acc ${acc}% react ${react}s ` +
+    `V${p.stats.voltUsed} G${p.stats.gravityUsed} S${p.stats.stormUsed} D${p.stats.dashUsed} M${p.stats.mendUsed} Mi${p.stats.mineUsed} Sh${p.stats.shroudUsed} rel ${b.stats.reloads} noLos ${b.stats.shotsWithoutLos} ` +
     `stuck ${b.nav.stats.stuckEvents}/${b.nav.stats.longestStuck.toFixed(1)}s fail ${b.nav.stats.failures} flank ${b.stats.flankAttempts} cover ${b.stats.coverReached} retreat ${b.stats.retreats}\n    ${gt}`);
 }

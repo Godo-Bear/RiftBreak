@@ -1,4 +1,5 @@
-import { PLAYER, POWERS, RIFLE } from '../config';
+import { PLAYER, POWERS } from '../config';
+import { canFuse, magSize, weaponIn, WEAPONS, type WeaponId } from '../loadout';
 import {
   clamp, dist2D, dist3, pitchTo, pointSegDist2D, v3, worldToLocalMove, wrapAngle, yawTo, type Vec3,
 } from '../math';
@@ -14,7 +15,7 @@ import type { TeamBrain } from './teamBrain';
 
 export type Goal = 'engage' | 'cover' | 'retreat' | 'flank' | 'investigate' | 'hold' | 'support' | 'roam' | 'resupply';
 
-interface PendingAbility { kind: 'volt' | 'gravity' | 'storm'; point: Vec3; until: number }
+interface PendingAbility { kind: 'volt' | 'gravity' | 'storm' | 'mine'; point: Vec3; until: number }
 
 /** Counters used by tests and the debug overlay. */
 export interface BotStats {
@@ -22,13 +23,18 @@ export interface BotStats {
   goalTime: Record<Goal, number>;
   shotsWithoutLos: number;
   reloads: number;
-  abilityAttempts: { volt: number; gravity: number; storm: number };
+  abilityAttempts: { volt: number; gravity: number; storm: number; dash: number; mend: number; mine: number; shroud: number };
   abilityBlockedByCooldown: number;
   reactionSamples: number[];
   flankAttempts: number;
   coverReached: number;
   retreats: number;
 }
+
+/** Metres the bot treats as each weapon's best distance (null = use personality). */
+const IDEAL_RANGE: Record<WeaponId, number | null> = { vk7: null, rk9: 9, ls3: 32, bv12: 5, bx3: 24, hx2: 20, p4: 12, knife: 1.4 };
+/** Bots do not waste shots beyond these distances. */
+const EFFECTIVE_RANGE: Record<WeaponId, number> = { vk7: 75, rk9: 42, ls3: 140, bv12: 18, bx3: 110, hx2: 80, p4: 45, knife: 2.2 };
 
 const GOALS: Goal[] = ['engage', 'cover', 'retreat', 'flank', 'investigate', 'hold', 'support', 'roam', 'resupply'];
 
@@ -73,6 +79,7 @@ export class BotBrain {
   private flankNode = -1;
   private retreatNode = -1;
   private pending: PendingAbility | null = null;
+  private wantSlot = 0;
   private wasAlive = false;
   private lookYaw = 0;
   private lookPitch = 0;
@@ -83,7 +90,7 @@ export class BotBrain {
   stats: BotStats = {
     goals: Object.fromEntries(GOALS.map((g) => [g, 0])) as Record<Goal, number>,
     goalTime: Object.fromEntries(GOALS.map((g) => [g, 0])) as Record<Goal, number>,
-    shotsWithoutLos: 0, reloads: 0, abilityAttempts: { volt: 0, gravity: 0, storm: 0 },
+    shotsWithoutLos: 0, reloads: 0, abilityAttempts: { volt: 0, gravity: 0, storm: 0, dash: 0, mend: 0, mine: 0, shroud: 0 },
     abilityBlockedByCooldown: 0, reactionSamples: [], flankAttempts: 0, coverReached: 0, retreats: 0,
   };
 
@@ -114,7 +121,7 @@ export class BotBrain {
     if (!this.wasAlive) this.onSpawn();
     this.wasAlive = true;
 
-    if (game.mode.phase === 'warmup') { this.nav.pause(); inp.yaw = self.yaw; inp.pitch = self.pitch; return inp; }
+    if (game.mode.phase === 'warmup' || game.mode.phase === 'loadout') { this.nav.pause(); inp.yaw = self.yaw; inp.pitch = self.pitch; return inp; }
 
     const sensed = this.perception.update(game, dt);
     if (sensed) this.afterSense(now);
@@ -130,7 +137,7 @@ export class BotBrain {
     const move = this.tmp2; move.x = move.z = 0;
     this.executeGoal(dt, now, move);
     this.combat(dt, now, move);
-    this.abilities(dt, now);
+    this.abilities(dt, now, move);
 
     // compose input
     const ml = Math.hypot(move.x, move.z);
@@ -144,6 +151,7 @@ export class BotBrain {
   }
 
   private onSpawn() {
+    this.wantSlot = 0;
     this.perception.reset();
     this.nav.stop();
     this.target = null;
@@ -224,8 +232,10 @@ export class BotBrain {
     const alliesNear = allies.filter((o) => dist3(o.pos, self.pos) < 16).length;
     const underFire = this.perception.underFireUntil > now;
     const w = self.weapon;
-    const magFrac = w.ammo / RIFLE.magSize;
-    const outOfAmmo = w.ammo === 0 && w.reserve === 0;
+    const meleePrimary = WEAPONS[self.loadout.primary].melee;
+    const magFrac = meleePrimary ? 1 : self.weapons[0].ammo / magSize(self.loadout, 0);
+    // a knife never runs dry (Arsenal Run final stage has nothing else)
+    const outOfAmmo = !meleePrimary && w.ammo === 0 && w.reserve === 0 && !this.game.activeWeapon(self).melee;
     const mode = game.mode;
     const myScore = mode.scores[self.team], theirScore = mode.scores[1 - self.team];
     const late = mode.timeLeft < 90;
@@ -271,7 +281,8 @@ export class BotBrain {
       // regroup when outnumbered (good teamwork)
       if (visibleThreats > alliesNear + 1) s.support += 0.2 * d.teamwork;
     }
-    if (w.reserve < 60 && !tReacted) s.resupply = 0.45 + (w.reserve < 30 ? 0.3 : 0) + (w.ammo < 10 ? 0.2 : 0);
+    const resFrac = meleePrimary ? 1 : self.weapons[0].reserve / WEAPONS[self.loadout.primary].reserveAmmo;
+    if (resFrac < 0.33 && !tReacted) s.resupply = 0.45 + (resFrac < 0.17 ? 0.3 : 0) + (magFrac < 0.33 ? 0.2 : 0);
 
     s[this.goal] += 0.12; // hysteresis
     let best: Goal = 'roam', bestS = -Infinity;
@@ -338,7 +349,7 @@ export class BotBrain {
         const d = dist3(self.pos, t.pos);
         const visible = this.perception.reacted(t, now);
         this.team.markEngaging(t.id);
-        const pref = this.pers.preferredRange;
+        const pref = this.preferredRange();
         if (!visible || d > pref + 8) {
           // close the distance / re-acquire, carefully when not aggressive
           const ok = this.nav.goTo(t.pos, now, this.routeCost(), Math.min(pref * 0.6, 6));
@@ -388,7 +399,7 @@ export class BotBrain {
           if (this.nav.status === 'failed') { this.coverNode = -1; this.decisionTimer = 0; }
         } else if (this.coverPhase === 'hide') {
           this.coverTimer -= dt;
-          if (self.weapon.ammo < RIFLE.magSize * 0.6 && self.weapon.reloadTimer <= 0 && self.weapon.reserve > 0) this.pressReload = true;
+          if (self.weapon.ammo < magSize(self.loadout, self.slot) * 0.6 && self.weapon.reloadTimer <= 0 && self.weapon.reserve > 0) this.pressReload = true;
           const ready = self.weapon.reloadTimer <= 0 && self.health > 55;
           if (this.coverTimer <= 0 && ready) { this.coverPhase = 'peek'; this.coverTimer = 1.5 + this.rng.next(); this.nav.goToNode(this.peekNode, now, undefined, 0.5, true); }
         } else {
@@ -418,7 +429,7 @@ export class BotBrain {
         this.nav.update(dt, now, this.game.players);
         move.x = this.nav.move.x; move.z = this.nav.move.z;
         sprint = true;
-        if (this.nav.status === 'arrived' && self.weapon.ammo < RIFLE.magSize && self.weapon.reserve > 0 && self.weapon.reloadTimer <= 0) this.pressReload = true;
+        if (this.nav.status === 'arrived' && self.weapon.ammo < magSize(self.loadout, self.slot) && self.weapon.reserve > 0 && self.weapon.reloadTimer <= 0) this.pressReload = true;
         break;
       }
       case 'flank': {
@@ -497,7 +508,7 @@ export class BotBrain {
         this.nav.update(dt, now, this.game.players);
         move.x = this.nav.move.x; move.z = this.nav.move.z;
         sprint = true;
-        if (this.nav.status === 'arrived' || self.weapon.reserve >= RIFLE.reserveAmmo * 0.6) this.decisionTimer = 0;
+        if (this.nav.status === 'arrived' || self.weapons[0].reserve >= WEAPONS[self.loadout.primary].reserveAmmo * 0.6) this.decisionTimer = 0;
         break;
       }
     }
@@ -639,30 +650,37 @@ export class BotBrain {
     inp.yaw = wrapAngle(inp.yaw + clamp(dy * gain + Math.sign(dy) * Math.min(Math.abs(dy), maxStep * 0.15), -maxStep, maxStep));
     inp.pitch = clamp(inp.pitch + clamp(dp * gain, -maxStep, maxStep), -1.4, 1.4);
 
+    this.chooseSlot(engaged, t, eye);
+    inp.slot = this.wantSlot;
     // reloading
     const w = self.weapon;
-    if (w.reloadTimer <= 0 && w.reserve > 0) {
+    if (!this.game.activeWeapon(self).melee && w.reloadTimer <= 0 && w.reserve > 0) {
       if (w.ammo === 0) { this.pressReload = true; this.stats.reloads++; }
-      else if (!engaged && w.ammo < RIFLE.magSize * 0.4 && this.rng.next() < d.smartReload * dt * 3) { this.pressReload = true; this.stats.reloads++; }
+      else if (!engaged && w.ammo < magSize(self.loadout, self.slot) * 0.4 && this.rng.next() < d.smartReload * dt * 3) { this.pressReload = true; this.stats.reloads++; }
     }
 
     // firing: only at a visible, reacted-to enemy, when the crosshair is where the bot believes the target is
-    if (engaged && t && !this.pending && w.ammo > 0 && w.reloadTimer <= 0 && aimPoint && this.perception.track(this.game, t)) {
+    const melee = this.game.activeWeapon(self).melee;
+    if (engaged && t && !this.pending && (w.ammo > 0 || melee) && w.reloadTimer <= 0 && aimPoint && this.perception.track(this.game, t)) {
       const dist = dist3(eye, aimPoint);
       const offYaw = Math.abs(wrapAngle(goalYaw - inp.yaw)), offPitch = Math.abs(goalPitch - inp.pitch);
       const tol = Math.atan(0.5 / Math.max(1, dist)) + 0.02;
-      if (offYaw < tol && offPitch < tol * 1.3 && dist < d.sightRange) {
+      const W = this.game.activeWeapon(self);
+      if (offYaw < tol && offPitch < tol * 1.3 && dist < Math.min(d.sightRange, EFFECTIVE_RANGE[W.id])) {
         if (this.burstPause > 0) this.burstPause -= dt;
         else {
           if (this.burstLeft <= 0) {
             const close = dist < 12;
-            this.burstLeft = Math.round(this.rng.range(d.burst[0], d.burst[1]) * (close ? 1.8 : dist > 30 ? 0.6 : 1));
+            const base = W.semiAuto ? this.rng.range(1, W.pellets > 1 ? 1.4 : 2.6) : this.rng.range(d.burst[0], d.burst[1]);
+            this.burstLeft = Math.max(1, Math.round(base * (W.semiAuto ? 1 : close ? 1.8 : dist > 30 ? 0.6 : 1)));
             this.aimHead = this.rng.next() < d.headshotBias;
-            this.useAds = dist > 16 && this.rng.next() < d.aimDownSights;
+            const adsChance = W.sight === 'scope' ? Math.min(1, d.aimDownSights * 2 + 0.2) : d.aimDownSights;
+            this.useAds = dist > (W.sight === 'scope' ? 10 : 16) && this.rng.next() < adsChance;
           }
-          inp.fire = true;
+          // semi-automatic weapons: release the trigger between shots, exactly like a player must
+          inp.fire = !(W.semiAuto && self.weapon.latched);
           // fairness audit: record if the bot ever fires without a clear line
-          if (self.weapon.fireTimer <= 0) {
+          if (inp.fire && self.weapon.fireTimer <= 0) {
             const tgt = this.game.get(t.id);
             if (tgt && !this.game.world.segmentClear(eye, v3(tgt.pos.x, tgt.pos.y + 1.0, tgt.pos.z)) &&
                 !this.game.world.segmentClear(eye, v3(tgt.pos.x, tgt.pos.y + PLAYER.headY, tgt.pos.z))) this.stats.shotsWithoutLos++;
@@ -677,7 +695,7 @@ export class BotBrain {
   }
 
   // ====================================================================== powers
-  private abilities(dt: number, now: number) {
+  private abilities(dt: number, now: number, move: Vec3) {
     const self = this.self, d = this.diff, inp = this.input, pw = self.powers;
     if (this.pending) {
       const p = this.pending;
@@ -685,11 +703,11 @@ export class BotBrain {
       const wy = yawTo(eye.x, eye.z, p.point.x, p.point.z), wp = pitchTo(eye, p.point);
       const off = Math.abs(wrapAngle(wy - inp.yaw)) + Math.abs(wp - inp.pitch);
       if (off < 0.05 + (1 - d.abilitySkill) * 0.05) {
-        if (pw.disruptedFor > 0 || (p.kind === 'volt' && pw.voltCd > 0) || (p.kind === 'gravity' && pw.gravityCd > 0) ||
+        if (pw.disruptedFor > 0 || ((p.kind === 'volt' || p.kind === 'mine') && pw.voltCd > 0) || (p.kind === 'gravity' && pw.gravityCd > 0) ||
             (p.kind === 'storm' && (pw.voltCd > 0 || pw.gravityCd > 0))) {
           this.stats.abilityBlockedByCooldown++;
         } else {
-          if (p.kind === 'volt') inp.volt = true; else if (p.kind === 'gravity') inp.gravity = true; else inp.fuse = true;
+          if (p.kind === 'volt' || p.kind === 'mine') inp.volt = true; else if (p.kind === 'gravity') inp.gravity = true; else inp.fuse = true;
           this.stats.abilityAttempts[p.kind]++;
         }
         this.pending = null;
@@ -702,18 +720,21 @@ export class BotBrain {
     if (pw.disruptedFor > 0 || !this.game.mode.live) return;
     if (this.rng.next() > 0.35 + 0.65 * d.abilitySkill) return; // weaker bots simply forget
 
+    if (this.supportAbilities(now, move)) return;
+
     const eye = v3(self.pos.x, self.pos.y + PLAYER.eyeHeight, self.pos.z);
     const fresh: EnemyMemory[] = [];
     for (const m of this.perception.memory.values()) {
       if ((this.perception.reacted(m, now) || (now - m.lastSeen < 0.6 && m.source === 'sight')) && dist3(m.pos, self.pos) > 3.5) fresh.push(m);
     }
     if (!fresh.length) return;
-    const voltReady = pw.voltCd <= 0, gravReady = pw.gravityCd <= 0;
+    const L = self.loadout;
+    const voltReady = L.q === 'volt' && pw.voltCd <= 0, gravReady = L.e === 'gravity' && pw.gravityCd <= 0;
     const cluster = (c: Vec3, r: number) => fresh.filter((m) => dist3(m.pos, c) <= r).length;
     const minCluster = d.abilitySkill < 0.4 ? 3 : 2;
 
     // --- STORM WELL: both ready and a group is in reach
-    if (voltReady && gravReady) {
+    if (voltReady && gravReady && canFuse(L)) {
       let best: EnemyMemory | null = null, bc = 0;
       for (const m of fresh) { const c = cluster(m.pos, POWERS.stormWell.fieldRadius * 0.8); if (c > bc) { bc = c; best = m; } }
       if (best && bc >= minCluster && dist3(best.pos, self.pos) < 26) {
@@ -726,7 +747,7 @@ export class BotBrain {
       let best: EnemyMemory | null = null, bc = 0;
       for (const m of fresh) { const c = cluster(m.pos, 5.5); if (c > bc) { bc = c; best = m; } }
       // hold it if VOLT is nearly back: the fusion is worth more against a group
-      const saveForFusion = d.abilitySkill >= 0.75 && pw.voltCd > 0 && pw.voltCd < 2.5;
+      const saveForFusion = canFuse(L) && d.abilitySkill >= 0.75 && pw.voltCd > 0 && pw.voltCd < 2.5;
       if (best && bc >= minCluster && !saveForFusion && dist3(best.pos, self.pos) < 24) {
         const pt = this.groupCentre(fresh, best.pos, 5.5);
         if (this.leadAndQueue('gravity', pt, POWERS.gravity.speed, eye, now, 0.4)) return;
@@ -753,15 +774,95 @@ export class BotBrain {
     }
   }
 
+  /** Fighting distance: personality preference pulled toward what the weapon is good at. */
+  private preferredRange(): number {
+    const held = weaponIn(this.self.loadout, this.self.slot);
+    const ideal = IDEAL_RANGE[held];
+    // a knife-only bot (Arsenal Run final stage) has to commit to melee range
+    if (held === 'knife' && this.self.loadout.primary === 'knife') return ideal!;
+    return ideal === null ? this.pers.preferredRange : this.pers.preferredRange * 0.35 + ideal * 0.65;
+  }
+
+  /**
+   * PHASE DASH and MEND. These are pressed on the Q / E slot in the same tick as the
+   * movement input, so a dash goes wherever the bot is currently moving.
+   */
+  private supportAbilities(now: number, move: Vec3): boolean {
+    const self = this.self, pw = self.powers, L = self.loadout, inp = this.input, d = this.diff;
+    if (L.e === 'mend' && pw.gravityCd <= 0) {
+      const hurtAlly = this.game.players.some((o) => o !== self && o.alive && o.team === self.team &&
+        o.health < 55 && dist3(o.pos, self.pos) < POWERS.mend.radius * 0.9);
+      if (self.health < 55 || (hurtAlly && self.health < 95) || (hurtAlly && this.rng.next() < d.teamwork)) {
+        inp.gravity = true; this.stats.abilityAttempts.mend++; return true;
+      }
+    }
+    if (L.e === 'shroud' && pw.gravityCd <= 0 && pw.cloakFor <= 0) {
+      const underFire = this.perception.underFireUntil > now;
+      const sneaking = this.goal === 'flank' && this.nav.status === 'moving';
+      const escaping = (this.goal === 'retreat' || this.goal === 'cover') && underFire;
+      if ((sneaking && this.rng.next() < 0.5) || escaping) { inp.gravity = true; this.stats.abilityAttempts.shroud++; return true; }
+    }
+    if (L.q === 'mine' && pw.voltCd <= 0) {
+      const eye = v3(self.pos.x, self.pos.y + PLAYER.eyeHeight, self.pos.z);
+      const underFire = this.perception.underFireUntil > now;
+      if (this.goal === 'retreat' && underFire) {
+        // drop it just ahead along our escape path to punish a chaser
+        const fx = -Math.sin(self.yaw), fz = -Math.cos(self.yaw);
+        if (this.leadAndQueue('mine', v3(self.pos.x + fx * 2, self.pos.y, self.pos.z + fz * 2), POWERS.mine.speed, eye, now, 0.4, undefined, true)) return true;
+      } else if ((this.goal === 'hold' || this.goal === 'cover') && this.nav.status === 'arrived' && !(this.target && this.perception.reacted(this.target, now))) {
+        // cover the approach the bot is watching
+        const fx = -Math.sin(self.yaw), fz = -Math.cos(self.yaw);
+        const node = this.mk.nav.nearest(v3(self.pos.x + fx * 6, self.pos.y, self.pos.z + fz * 6));
+        if (node >= 0) {
+          const pt = v3(this.mk.nav.x[node], this.mk.nav.y[node], this.mk.nav.z[node]);
+          if (Math.abs(pt.y - self.pos.y) < 1.5 && this.leadAndQueue('mine', pt, POWERS.mine.speed, eye, now, 0.5)) return true;
+        }
+      }
+    }
+    if (L.q === 'dash' && pw.voltCd <= 0 && Math.hypot(move.x, move.z) > 0.5) {
+      const underFire = this.perception.underFireUntil > now;
+      const t = this.target;
+      const dist = t ? dist3(t.pos, self.pos) : 99;
+      const escape = (this.goal === 'retreat' || this.goal === 'cover') && underFire;
+      const evade = this.goal === 'engage' && underFire && self.health < 50;
+      const close = this.goal === 'engage' && !!t && dist > this.preferredRange() + 4 && dist < 26 && this.pers.aggression > 0.45;
+      if (escape || evade || close) { inp.volt = true; this.stats.abilityAttempts.dash++; return true; }
+    }
+    return false;
+  }
+
   private groupCentre(fresh: EnemyMemory[], around: Vec3, r: number): Vec3 {
     let x = 0, y = 0, z = 0, n = 0;
     for (const m of fresh) if (dist3(m.pos, around) <= r) { x += m.pos.x; y += m.pos.y; z += m.pos.z; n++; }
     return v3(x / n, y / n + 0.4, z / n);
   }
 
+  /**
+   * Weapon choice: swap to the secondary when the primary runs dry mid-fight (faster than
+   * reloading), pull the knife at point-blank range, and go back to the primary when safe.
+   */
+  private chooseSlot(engaged: boolean, t: EnemyMemory | null, eye: Vec3) {
+    const self = this.self, L = self.loadout, d = this.diff;
+    const sec = WEAPONS[L.secondary];
+    const prim = self.weapons[0], second = self.weapons[1];
+    const dist = t ? dist3(t.pos, eye) : 99;
+    if (this.wantSlot === 0) {
+      if (!engaged) return;
+      if (sec.melee) {
+        if (dist < 2.2 && (prim.ammo === 0 || prim.reloadTimer > 0.6 || this.pers.aggression > 0.8)) this.wantSlot = 1;
+      } else if ((prim.ammo === 0 || prim.reloadTimer > 0.8) && second.ammo > 0 && dist < EFFECTIVE_RANGE[sec.id] && this.rng.next() < 0.3 + d.smartReload * 0.7) {
+        this.wantSlot = 1;
+      }
+    } else {
+      const backup = sec.melee ? dist > 4 : second.ammo === 0 && second.reserve === 0;
+      if (!engaged || backup || (!sec.melee && second.ammo === 0 && prim.ammo > 0)) this.wantSlot = 0;
+    }
+  }
+
   /** Lead the target, verify the throw lane is open, then queue the ability. */
-  private leadAndQueue(kind: PendingAbility['kind'], pt: Vec3, speed: number, eye: Vec3, now: number, window: number, t?: EnemyMemory): boolean {
+  private leadAndQueue(kind: PendingAbility['kind'], pt: Vec3, speed: number, eye: Vec3, now: number, window: number, t?: EnemyMemory, skipLane = false): boolean {
     const dist = dist3(eye, pt);
+    if (skipLane) { this.pending = { kind, point: pt, until: now + window }; return true; }
     if (t) {
       const tof = dist / speed;
       pt.x += t.vel.x * tof * this.diff.abilitySkill;

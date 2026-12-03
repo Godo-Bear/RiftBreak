@@ -15,6 +15,11 @@ import { NetDriver } from './netDriver';
 import { SceneView, type Quality } from './render/view';
 import type { MatchDriver } from './state';
 import { Hud, composition, scoreboardHtml } from './ui/hud';
+import { ICONS } from './ui/icons';
+import { PASS, PASS_ONLY, PASS_TIERS, Progress, rewardLabel, XP_PER_TIER, type CosmeticKind } from './progress';
+import { ABILITY_INFO, E_ABILITIES, GEAR, GEAR_IDS, PRIMARY_IDS, Q_ABILITIES, WEAPONS, WEAPON_IDS, canFuse, type Loadout, type WeaponId } from '../shared/loadout';
+import { ARMORS, RETICLES, SKINS } from '../shared/cosmetics';
+import { MODES, MODE_IDS, type ModeId } from '../shared/modes';
 
 interface Settings { name: string; sensitivity: number; invertY: boolean; quality: Quality; fov: number; volume: number }
 
@@ -32,6 +37,10 @@ class App {
   readonly ui = document.getElementById('ui')!;
   readonly canvas = document.getElementById('game') as HTMLCanvasElement;
   settings = loadSettings();
+  progress = new Progress();
+  /** The pre-match loadout overlay is open (players are frozen at spawn meanwhile). */
+  private loadoutOpen = false;
+  private queueMode: ModeId = 'clash';
   view: SceneView;
   world = new World(NEXUS_09);
   nav: NavGrid | null = null;
@@ -103,12 +112,14 @@ class App {
     this.input.enabled = false; this.input.unlock();
     this.show(`<div class="menu">
       <div class="brand"><h1 class="logo">RIFTBREAK</h1><div class="tag">Fuse your powers · Break the rift</div>
-        <div class="brief">NEXUS-09 · classified rift research facility. Two powers, one fusion: combine <b style="color:#7fe3ff">VOLT</b> and <b style="color:#c58bff">GRAVITY</b> into a <b style="color:#ffd34d">STORM WELL</b>. Play online, or train any time against tactical AI operators.</div></div>
-      <div class="panel"><h2>Deploy</h2>
+        <div class="brief">NEXUS-09 · classified rift research facility. Pick two weapons and two powers - combine <b style="color:#7fe3ff">VOLT</b> and <b style="color:#c58bff">GRAVITY</b> into a <b style="color:#ffd34d">STORM WELL</b>. Four modes, online or offline against tactical AI operators. Earn credits to buy guns and cosmetics, and climb the free Rift Pass.</div></div>
+      <div class="panel"><h2>Deploy <span class="sub">TIER ${this.progress.tier}/${PASS_TIERS} · <span class="credits">${this.progress.p.credits} CR</span></span></h2>
         <div class="row"><label>Callsign</label><input type="text" id="name" maxlength="16" value="${esc(this.settings.name)}"></div>
         <button class="btn primary" data-a="quick">Quick Match <small>ONLINE · BOTS FILL EMPTY SLOTS</small></button>
         <button class="btn" data-a="practice">Practice vs Bots <small>OFFLINE · NO CONNECTION</small></button>
         <button class="btn" data-a="private">Private Match <small>LOBBY CODE · BOT DIFFICULTY</small></button>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 8px">
+          <button class="btn" data-a="loadout">Loadout</button><button class="btn" data-a="shop">Shop</button><button class="btn" data-a="pass">Rift Pass</button></div>
         <button class="btn ghost" data-a="settings">Settings</button>
         <button class="btn ghost" data-a="controls">Controls</button>
         <div class="err">${esc(err)}</div>
@@ -120,12 +131,16 @@ class App {
     this.on('[data-a=private]', () => this.privateMenu());
     this.on('[data-a=settings]', () => this.settingsMenu(() => this.mainMenu()));
     this.on('[data-a=controls]', () => this.controlsMenu(() => this.mainMenu()));
+    this.on('[data-a=loadout]', () => this.loadoutScreen('menu'));
+    this.on('[data-a=shop]', () => this.shopScreen('weapon'));
+    this.on('[data-a=pass]', () => this.passScreen());
   }
 
   practiceMenu() {
-    const o: PracticeOptions = this.practiceOpts ?? { teamSize: 2, difficulty: 'normal', role: 'play', playerName: this.settings.name };
+    const o: PracticeOptions = this.practiceOpts ?? { teamSize: 2, difficulty: 'normal', role: 'play', playerName: this.settings.name, mode: 'clash' };
     this.show(`<div class="menu single"><div class="panel"><h2>Practice vs Bots <span class="sub">OFFLINE</span></h2>
-      <div class="row"><label>Mode</label>${this.seg('size', [2, 3, 4, 5], o.teamSize, ['2v2', '3v3', '4v4', '5v5'])}</div>
+      <div class="row"><label>Game mode</label>${this.modeSeg(o.mode ?? 'clash')}</div><div class="note" id="mdesc">${MODES[o.mode ?? 'clash'].desc}</div>
+      <div class="row"><label>Team size</label>${this.seg('size', [2, 3, 4, 5], o.teamSize, ['2v2', '3v3', '4v4', '5v5'])}</div>
       <div class="row"><label>Bot difficulty</label>${this.seg('diff', DIFFS, o.difficulty, DIFFS.map((d) => DIFFICULTY[d].label))}</div>
       <div class="row"><label>Role</label>${this.seg('role', ['play', 'spectate'], o.role, ['PLAY', 'SPECTATE BOTS'])}</div>
       <div class="note" id="pcomp"></div>
@@ -137,10 +152,14 @@ class App {
     };
     upd();
     this.bindSeg('size', (v) => { o.teamSize = Number(v); upd(); });
+    this.bindMode((m) => { o.mode = m; });
     this.bindSeg('diff', (v) => { o.difficulty = v as Difficulty; });
     this.bindSeg('role', (v) => { o.role = v as 'play' | 'spectate'; upd(); });
     this.on('[data-a=back]', () => this.mainMenu());
-    this.on('[data-a=go]', () => { o.playerName = this.settings.name; this.practiceOpts = o; this.startPractice(o); });
+    this.on('[data-a=go]', () => {
+      o.playerName = this.settings.name; o.loadout = this.progress.loadout; o.cosmetic = this.progress.cosmeticCode;
+      this.practiceOpts = o; this.startPractice(o);
+    });
   }
 
   private startPractice(o: PracticeOptions) {
@@ -159,15 +178,17 @@ class App {
 
   quickMatchMenu() {
     let size = 2;
-    this.show(`<div class="menu single"><div class="panel"><h2>Quick Match <span class="sub">TEAM CLASH</span></h2>
-      <div class="row"><label>Mode</label>${this.seg('size', [2, 3, 4, 5], size, ['2v2', '3v3', '4v4', '5v5'])}</div>
+    this.show(`<div class="menu single"><div class="panel"><h2>Quick Match <span class="sub">ONLINE</span></h2>
+      <div class="row"><label>Game mode</label>${this.modeSeg(this.queueMode)}</div><div class="note" id="mdesc">${MODES[this.queueMode].desc}</div>
+      <div class="row"><label>Team size</label>${this.seg('size', [2, 3, 4, 5], size, ['2v2', '3v3', '4v4', '5v5'])}</div>
       <div class="note">Real players are matched first. If not enough operators are online, empty slots are filled with bots so you never wait long.</div>
       <button class="btn primary" data-a="go">Find Match</button><button class="btn ghost" data-a="back">Back</button></div></div>`);
     this.bindSeg('size', (v) => { size = Number(v); });
+    this.bindMode((m) => { this.queueMode = m; });
     this.on('[data-a=back]', () => this.mainMenu());
     this.on('[data-a=go]', async () => {
       if (!(await this.ensureOnline())) return;
-      this.net.send({ t: 'queue', teamSize: size });
+      this.net.send({ t: 'queue', teamSize: size, mode: this.queueMode });
       this.searchingScreen();
     });
   }
@@ -175,7 +196,7 @@ class App {
   private searchingScreen() {
     const s = this.queueStatus;
     const body = s ? `<div class="row"><span class="status-pulse"></span><b>SEARCHING FOR OPERATORS</b></div>
-      <div class="note">${s.teamSize}v${s.teamSize} TEAM CLASH · Humans found: <b>${s.humansFound}/${s.needed}</b> · ${Math.floor(s.elapsed)}s</div>
+      <div class="note">${s.teamSize}v${s.teamSize} ${(MODES[s.mode] ?? MODES.clash).name} · Humans found: <b>${s.humansFound}/${s.needed}</b> · ${Math.floor(s.elapsed)}s</div>
       <div class="note">${s.fillIn > 0 ? `Filling remaining slots with bots in <b>${Math.ceil(s.fillIn)}s</b>` : 'Filling remaining slots with bots...'}</div>`
       : `<div class="row"><span class="status-pulse"></span><b>CONNECTING TO MATCHMAKING</b></div>`;
     if (this.screen?.dataset.kind === 'search') { (this.screen.querySelector('#sbody') as HTMLElement).innerHTML = body; return; }
@@ -187,8 +208,9 @@ class App {
   privateMenu() {
     let size = 2, diff: Difficulty = 'normal';
     this.show(`<div class="menu single"><div class="panel"><h2>Private Match</h2>
-      <div class="row"><label>Mode</label>${this.seg('size', [1, 2, 3, 4, 5], size, ['1v1', '2v2', '3v3', '4v4', '5v5'])}</div>
+      <div class="row"><label>Team size</label>${this.seg('size', [1, 2, 3, 4, 5], size, ['1v1', '2v2', '3v3', '4v4', '5v5'])}</div>
       <div class="row"><label>Bot difficulty</label>${this.seg('diff', DIFFS, diff, DIFFS.map((d) => DIFFICULTY[d].label))}</div>
+      <div class="note">The host picks the game mode inside the lobby.</div>
       <button class="btn primary" data-a="create">Create Lobby</button>
       <div class="row"><label>Lobby code</label><input type="text" id="code" maxlength="5" style="width:120px;text-transform:uppercase"><button class="btn" style="width:auto" data-a="join">Join</button></div>
       <button class="btn ghost" data-a="back">Back</button></div></div>`);
@@ -214,7 +236,8 @@ class App {
       return rows.join('');
     };
     this.show(`<div class="menu single"><div class="panel"><h2>Private Lobby <span class="sub">CODE <b style="color:#fff;font-size:18px">${l.code}</b></span></h2>
-      <div class="row"><label>Mode</label>${host ? this.seg('size', [1, 2, 3, 4, 5], l.teamSize, ['1v1', '2v2', '3v3', '4v4', '5v5']) : `<b>${l.teamSize}v${l.teamSize}</b>`}</div>
+      <div class="row"><label>Game mode</label>${host ? this.modeSeg(l.mode ?? 'clash') : `<b>${(MODES[l.mode] ?? MODES.clash).name}</b>`}</div>
+      <div class="row"><label>Team size</label>${host ? this.seg('size', [1, 2, 3, 4, 5], l.teamSize, ['1v1', '2v2', '3v3', '4v4', '5v5']) : `<b>${l.teamSize}v${l.teamSize}</b>`}</div>
       <div class="row"><label>Bot difficulty</label>${host ? this.seg('diff', DIFFS, l.botDifficulty, DIFFS.map((d) => DIFFICULTY[d].label)) : `<b>${l.botDifficulty.toUpperCase()}</b>`}</div>
       <div class="row"><label>Fill with bots</label>${host ? this.seg('fill', ['1', '0'], l.fillBots ? '1' : '0', ['ON', 'OFF']) : `<b>${l.fillBots ? 'ON' : 'OFF'}</b>`}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px"><table class="roster"><tr><td class="t0"><b>${TEAM_NAMES[0]}</b></td></tr>${teamRows(0)}</table><table class="roster"><tr><td class="t1"><b>${TEAM_NAMES[1]}</b></td></tr>${teamRows(1)}</table></div>
@@ -223,11 +246,174 @@ class App {
       ${host ? '<button class="btn primary" data-a="start">Start Match</button>' : '<div class="note">Waiting for the host to start...</div>'}
       <button class="btn ghost" data-a="leave">Leave Lobby</button><div class="err">${esc(err)}</div></div></div>`);
     this.bindSeg('size', (v) => this.net.send({ t: 'lobbyConfig', teamSize: Number(v) }));
+    this.bindMode((m) => this.net.send({ t: 'lobbyConfig', mode: m }));
     this.bindSeg('diff', (v) => this.net.send({ t: 'lobbyConfig', botDifficulty: v as Difficulty }));
     this.bindSeg('fill', (v) => this.net.send({ t: 'lobbyConfig', fillBots: v === '1' }));
     this.bindSeg('role', (v) => this.net.send({ t: 'lobbyRole', role: v === 'spectator' ? 'spectator' : (Number(v) as 0 | 1) }));
     this.on('[data-a=start]', () => this.net.send({ t: 'startLobby' }));
     this.on('[data-a=leave]', () => { this.net.send({ t: 'leaveLobby' }); this.lobby = null; this.mainMenu(); });
+  }
+
+  // ------------------------------------------------------------------ modes
+  private modeSeg(current: ModeId) { return this.seg('mode', MODE_IDS, current, MODE_IDS.map((m) => MODES[m].name)); }
+  private bindMode(fn: (m: ModeId) => void) {
+    this.bindSeg('mode', (v) => {
+      const d = this.screen?.querySelector('#mdesc'); if (d) d.textContent = MODES[v as ModeId].desc;
+      fn(v as ModeId);
+    });
+  }
+
+  // ------------------------------------------------------------------ loadout
+  /**
+   * Choose primary + secondary weapons, Q and E powers and gear.
+   * 'match' = the pre-match countdown overlay, 'pause' = change for the next respawn, 'menu' = saved default.
+   */
+  loadoutScreen(ctx: 'menu' | 'pause' | 'match', focus?: WeaponId, msg = '') {
+    const pr = this.progress;
+    const l: Loadout = pr.loadout;
+    focus ??= l.primary;
+    const d = this.driver;
+    const arsenal = d?.state.info.cfg.mode === 'arsenal';
+    const card = (key: string, on: boolean, title: string, sub: string, locked = false, price = 0) =>
+      `<button class="card ${on ? 'on' : ''} ${locked ? 'locked' : ''}" data-pick="${key}" ${locked ? `data-price="${price} CR"` : ''}><b>${title}</b><span>${sub}</span></button>`;
+    const wcard = (slot: 'primary' | 'secondary', w: WeaponId) => {
+      const W = WEAPONS[w];
+      return card(`${slot}:${w}`, l[slot] === w, W.short, W.role, !pr.owns('weapon', w), W.price);
+    };
+    const W = WEAPONS[focus];
+    const bar = (label: string, v: number) => `<span>${label}</span><div class="bar"><i style="width:${Math.round(Math.max(0.04, Math.min(1, v)) * 100)}%"></i></div>`;
+    const owned = pr.owns('weapon', focus);
+    const detail = `<h3>${esc(W.name.toUpperCase())}</h3><div class="note">${esc(W.role)}${W.burst > 1 ? ` · ${W.burst}-round burst` : ''}${W.pellets > 1 ? ` · ${W.pellets} pellets` : ''}${W.semiAuto && W.burst === 1 && !W.melee ? ' · semi-auto' : ''}</div>
+      <div class="stat" style="margin:8px 0">${bar('DAMAGE', (W.damage * W.pellets) / 100)}${bar('FIRE RATE', W.melee ? 0.15 : (W.burst > 1 ? W.burst / W.fireInterval : 1 / W.fireInterval) / 15)}${bar('RANGE', W.melee ? 0.03 : W.falloffEnd / 100)}${bar('MOBILITY', (W.moveMul - 0.8) / 0.32)}${bar('MAGAZINE', W.melee ? 0 : W.magSize / 70)}${bar('ZOOM', (W.adsZoom - 1) / 2)}</div>
+      ${owned ? '' : `<button class="btn primary" data-a="buy">Buy ${W.short} <small>${W.price} CR · YOU HAVE ${pr.p.credits}</small></button>`}`;
+    const fuse = canFuse(l) ? '<span style="color:#ffd34d">STORM WELL available (VOLT + GRAVITY)</span>' : 'STORM WELL fusion needs VOLT + GRAVITY';
+    const matchHead = ctx === 'match'
+      ? `<div><span class="loadout-timer timer" id="ltimer"></span></div>`
+      : `<span class="credits">${pr.p.credits} CR</span>`;
+    const el = this.show(`<div class="loadout panel">
+      <div class="head"><h2>Loadout <span class="sub">${ctx === 'match' ? 'CHOOSE BEFORE THE MATCH STARTS' : ctx === 'pause' ? 'APPLIES AT YOUR NEXT RESPAWN' : 'SAVED FOR EVERY MATCH'}</span></h2>${matchHead}</div>
+      ${arsenal ? '<div class="note" style="color:#ffd34d">ARSENAL RUN: the weapon ladder decides your gun. Your powers and gear still apply.</div>' : ''}
+      <div class="cols"><div>
+        <h3>PRIMARY</h3><div class="cards">${PRIMARY_IDS.map((w) => wcard('primary', w)).join('')}</div>
+        <h3>SECONDARY</h3><div class="cards">${WEAPON_IDS.filter((w) => w !== l.primary).map((w) => wcard('secondary', w)).join('')}</div>
+        <h3>Q POWER</h3><div class="cards">${Q_ABILITIES.map((a) => card(`q:${a}`, l.q === a, ABILITY_INFO[a].name, ABILITY_INFO[a].desc)).join('')}</div>
+        <h3>E POWER</h3><div class="cards">${E_ABILITIES.map((a) => card(`e:${a}`, l.e === a, ABILITY_INFO[a].name, ABILITY_INFO[a].desc)).join('')}</div>
+        <h3>GEAR</h3><div class="cards">${GEAR_IDS.map((g) => card(`gear:${g}`, l.gear === g, GEAR[g].name, GEAR[g].desc)).join('')}</div>
+      </div><div>
+        ${detail}
+        <div class="note" style="margin-top:10px">${ICONS[l.q].replace('<svg', '<svg width="18" height="18" style="vertical-align:middle;color:#7fe3ff"')} ${ABILITY_INFO[l.q].name} &nbsp; ${ICONS[l.e].replace('<svg', '<svg width="18" height="18" style="vertical-align:middle;color:#c58bff"')} ${ABILITY_INFO[l.e].name}<br>${fuse}</div>
+        <div class="err">${esc(msg)}</div>
+        ${ctx === 'match' ? `<button class="btn primary" data-a="ready">Ready <small>START WHEN EVERYONE IS READY</small></button><div class="ready-list" id="lready"></div>` : `<button class="btn primary" data-a="done">Done</button>`}
+        ${ctx === 'menu' ? '<button class="btn ghost" data-a="shop">Shop</button>' : ''}
+      </div></div></div>`, ctx === 'menu' ? 'screen' : 'screen clear');
+    el.dataset.kind = ctx === 'match' ? 'loadout' : 'loadout-edit';
+    this.screen!.querySelectorAll<HTMLElement>('[data-pick]').forEach((b) => b.addEventListener('click', () => {
+      this.sfx.ui();
+      const [slot, id] = b.dataset.pick!.split(':') as [keyof Loadout, string];
+      if (slot === 'primary' || slot === 'secondary') {
+        if (!pr.owns('weapon', id)) { this.loadoutScreen(ctx, id as WeaponId, `${WEAPONS[id as WeaponId].name} is locked - buy it for ${WEAPONS[id as WeaponId].price} CR`); return; }
+        (l as unknown as Record<string, string>)[slot] = id;
+        if (slot === 'primary' && l.secondary === id) l.secondary = 'knife';
+        focus = id as WeaponId;
+      } else (l as unknown as Record<string, string>)[slot] = id;
+      this.applyLoadout(l);
+      this.loadoutScreen(ctx, focus);
+    }));
+    this.on('[data-a=buy]', () => {
+      const err = pr.buy('weapon', focus!);
+      if (err) { this.sfx.denied(); this.loadoutScreen(ctx, focus, err); return; }
+      this.loadoutScreen(ctx, focus, `${WEAPONS[focus!].name} unlocked - equip it as primary or secondary`);
+    });
+    this.on('[data-a=done]', () => {
+      if (ctx === 'menu') this.mainMenu(); else { this.paused = false; this.togglePause(); }
+    });
+    this.on('[data-a=shop]', () => this.shopScreen('weapon'));
+    this.on('[data-a=ready]', () => {
+      this.driver?.setReady(true);
+      this.closeLoadoutOverlay();
+    });
+    if (ctx === 'match') this.updateLoadoutOverlay();
+  }
+
+  private applyLoadout(l: Loadout) {
+    this.progress.setLoadout(l);
+    if (this.driver && this.driver.localId >= 0) this.driver.setLoadout(this.progress.loadout, this.progress.cosmeticCode);
+  }
+
+  private openLoadoutOverlay() {
+    this.loadoutOpen = true;
+    this.input.unlock();
+    this.loadoutScreen('match');
+  }
+
+  private closeLoadoutOverlay() {
+    if (!this.loadoutOpen) return;
+    this.loadoutOpen = false;
+    this.closeScreen();
+    if (this.driver && this.driver.localId >= 0) this.input.lock();
+  }
+
+  private updateLoadoutOverlay() {
+    const d = this.driver;
+    if (!d || this.screen?.dataset.kind !== 'loadout') return;
+    const t = this.screen.querySelector('#ltimer'), r = this.screen.querySelector('#lready');
+    if (t) t.textContent = `0:${String(Math.max(0, Math.ceil(d.state.loadoutLeft))).padStart(2, '0')}`;
+    if (r) {
+      const humans = [...d.state.players.values()].filter((p) => !p.botControlled);
+      r.textContent = `${humans.filter((p) => p.ready).length}/${humans.length} human operator${humans.length === 1 ? '' : 's'} ready · bots are always ready`;
+    }
+  }
+
+  // ------------------------------------------------------------------ shop / pass
+  shopScreen(tab: 'weapon' | CosmeticKind, msg = '') {
+    const pr = this.progress;
+    const tabs: ['weapon' | CosmeticKind, string][] = [['weapon', 'WEAPONS'], ['skin', 'WEAPON SKINS'], ['armor', 'ARMOUR'], ['reticle', 'RETICLES']];
+    let items = '';
+    if (tab === 'weapon') {
+      items = WEAPON_IDS.map((w) => {
+        const W = WEAPONS[w], own = pr.owns('weapon', w);
+        return `<div class="card ${own ? 'on' : ''}"><b>${W.name}</b><span>${W.role}</span><span>${own ? 'OWNED' : `${W.price} CR`}</span>${own ? '' : `<button class="btn" data-buy="weapon:${w}">Buy</button>`}</div>`;
+      }).join('');
+    } else {
+      const cat = tab === 'skin' ? SKINS : tab === 'armor' ? ARMORS : RETICLES;
+      items = cat.map((c, i) => {
+        const own = pr.owns(tab, c.id), eq = pr.p.equip[tab] === i, pass = PASS_ONLY.has(`${tab}:${c.id}`);
+        const col = tab === 'reticle' ? (c as typeof RETICLES[number]).color : `#${(((c as typeof SKINS[number]).body ?? (c as typeof ARMORS[number]).armor) >>> 0 & 0xffffff).toString(16).padStart(6, '0')}`;
+        const sw = tab === 'armor' && (c as typeof ARMORS[number]).armor < 0 ? '' : `<i class="swatch" style="background:${col}"></i>`;
+        const action = eq ? '<span>EQUIPPED</span>' : own ? `<button class="btn" data-equip="${tab}:${c.id}">Equip</button>` : pass ? '<span>RIFT PASS REWARD</span>' : `<button class="btn" data-buy="${tab}:${c.id}">Buy · ${c.price} CR</button>`;
+        return `<div class="card ${eq ? 'on' : ''}"><b>${sw}${c.name}</b>${action}</div>`;
+      }).join('');
+    }
+    this.show(`<div class="loadout panel"><div class="head"><h2>Shop <span class="sub">CREDITS ARE EARNED BY PLAYING · NO REAL MONEY</span></h2><span class="credits">${pr.p.credits} CR</span></div>
+      <div class="row">${this.seg('tab', tabs.map((t) => t[0]), tab, tabs.map((t) => t[1]))}</div>
+      <div class="note">${tab === 'weapon' ? 'Bought guns can go in either slot. Your secondary starts as the combat knife.' : 'Cosmetics are visual only. Other players see your weapon skin and armour online; reticles are only visible to you.'}</div>
+      <div class="cards" style="margin-top:10px">${items}</div><div class="err">${esc(msg)}</div>
+      <button class="btn ghost" data-a="back">Back</button></div>`);
+    this.bindSeg('tab', (v) => this.shopScreen(v as 'weapon' | CosmeticKind));
+    this.screen!.querySelectorAll<HTMLElement>('[data-buy]').forEach((b) => b.addEventListener('click', () => {
+      const [k, id] = b.dataset.buy!.split(':') as ['weapon' | CosmeticKind, string];
+      const err = pr.buy(k, id);
+      if (err) this.sfx.denied(); else { this.sfx.ui(); if (k !== 'weapon') pr.equipCosmetic(k, id); }
+      this.shopScreen(tab, err ?? 'Purchased');
+    }));
+    this.screen!.querySelectorAll<HTMLElement>('[data-equip]').forEach((b) => b.addEventListener('click', () => {
+      const [k, id] = b.dataset.equip!.split(':') as [CosmeticKind, string];
+      pr.equipCosmetic(k, id); this.sfx.ui(); this.shopScreen(tab);
+    }));
+    this.on('[data-a=back]', () => this.mainMenu());
+  }
+
+  passScreen() {
+    const pr = this.progress;
+    pr.claimEarned();
+    const tier = pr.tier;
+    this.show(`<div class="loadout panel"><div class="head"><h2>Rift Pass <span class="sub">SEASON 1 · FREE FOR EVERYONE</span></h2><span class="credits">${pr.p.credits} CR</span></div>
+      <div class="note">Tier <b style="color:#fff">${tier}/${PASS_TIERS}</b> · ${pr.p.xp} XP · ${tier >= PASS_TIERS ? 'Pass complete' : `${Math.round((1 - pr.tierProgress) * XP_PER_TIER)} XP to the next tier`}. Earn XP from every match (more for kills, assists and wins); rewards unlock automatically.</div>
+      <div class="xpbar"><i style="width:${Math.round(pr.tierProgress * 100)}%"></i></div>
+      <div class="tiers">${PASS.map((r, i) => `<div class="tier ${i < pr.p.claimed ? 'got' : i === tier ? 'claim' : ''}"><b>TIER ${i + 1}${i < pr.p.claimed ? ' ✓' : ''}</b>${esc(rewardLabel(r))}</div>`).join('')}</div>
+      <div class="note" style="margin-top:8px">Matches played: ${pr.p.matches} · Wins: ${pr.p.wins}</div>
+      <button class="btn ghost" data-a="back">Back</button></div>`);
+    this.on('[data-a=back]', () => this.mainMenu());
   }
 
   settingsMenu(back: () => void) {
@@ -254,12 +440,13 @@ class App {
       <span><span class="kbd">WASD</span></span><span>Move · <span class="kbd">SHIFT</span> sprint · <span class="kbd">SPACE</span> jump</span>
       <span><span class="kbd">LMB</span> / <span class="kbd">RMB</span></span><span>Fire / aim down sights</span>
       <span><span class="kbd">R</span></span><span>Reload</span>
-      <span><span class="kbd">Q</span></span><span>VOLT - electrical projectile, disrupts enemy abilities on a direct hit</span>
-      <span><span class="kbd">E</span></span><span>GRAVITY - projectile that pulls nearby enemies to its centre</span>
-      <span><span class="kbd">F</span> or <span class="kbd">Q+E</span></span><span>STORM WELL fusion - gravity field that chains lightning between enemies (needs both powers ready)</span>
+      <span><span class="kbd">1</span> <span class="kbd">2</span> / wheel</span><span>Primary / secondary weapon (the secondary starts as a knife)</span>
+      <span><span class="kbd">Q</span></span><span>Q power: VOLT, PHASE DASH or ARC MINE (chosen in your loadout)</span>
+      <span><span class="kbd">E</span></span><span>E power: GRAVITY, MEND or SHROUD</span>
+      <span><span class="kbd">F</span> or <span class="kbd">Q+E</span></span><span>STORM WELL fusion (only with VOLT + GRAVITY equipped, both ready)</span>
       <span><span class="kbd">TAB</span></span><span>Scoreboard · <span class="kbd">ESC</span> pause</span>
-      <span>Controller</span><span>LS move · RS look · RT fire · LT aim · A jump · X reload · LB VOLT · RB GRAVITY · Y STORM WELL · L3 sprint · View scoreboard · Menu pause</span>
-      <span>Touch</span><span>Left stick move · drag right side to look · on-screen FIRE / AIM / JUMP / powers</span>
+      <span>Controller</span><span>LS move · RS look · RT fire · LT aim · A jump · X reload · Y swap weapon · LB Q power · RB E power · D-pad up STORM WELL · L3 sprint · View scoreboard · Menu pause</span>
+      <span>Touch</span><span>Left stick move · drag right side to look · on-screen FIRE / AIM / JUMP / SWAP / powers</span>
       </div><button class="btn" data-a="back">Back</button></div></div>`);
     this.on('[data-a=back]', back);
   }
@@ -293,6 +480,10 @@ class App {
     this.view.clearMatch();
     this.hud = new Hud(this.ui, this.view, this.world, this.sfx);
     this.hud.setKeyHints(this.input.lastDevice);
+    this.view.reticle = this.progress.p.equip.reticle;
+    this.input.slot = 0;
+    this.loadoutOpen = false;
+    if (d.localId >= 0) d.setLoadout(this.progress.loadout, this.progress.cosmeticCode);
     this.touchUi = d.localId >= 0 ? this.input.mountTouch(this.ui) : undefined;
     const me = d.state.players.get(d.localId);
     if (me) this.input.setLook(me.yaw, me.pitch);
@@ -302,11 +493,13 @@ class App {
     this.paused = false;
     this.specIdx = -1;
     this.view.spectateTarget = -1;
-    if (d.localId >= 0) this.input.lock();
+    if (d.localId >= 0 && d.state.phase === 'loadout') this.openLoadoutOverlay();
+    else if (d.localId >= 0) this.input.lock();
     else this.cycleSpectate(1);
   }
 
   private endMatch() {
+    this.loadoutOpen = false;
     this.driver?.leave();
     this.driver = null;
     this.hud?.dispose(); this.hud = null;
@@ -324,12 +517,14 @@ class App {
     this.show(`<div class="menu single"><div class="panel"><h2>Paused <span class="sub">${offline ? 'PRACTICE CONTINUES IN THE BACKGROUND' : 'MATCH IS STILL LIVE'}</span></h2>
       <div class="note">${composition(this.driver)}</div>
       <button class="btn primary" data-a="resume">Resume</button>
+      ${this.driver.localId >= 0 ? '<button class="btn" data-a="loadout">Change Loadout <small>APPLIES AT NEXT RESPAWN</small></button>' : ''}
       <button class="btn" data-a="settings">Settings</button>
       <button class="btn" data-a="controls">Controls</button>
       <button class="btn ghost" data-a="leave">Leave Match${offline ? '' : ' <small>A BOT WILL TAKE YOUR SLOT</small>'}</button></div></div>`, 'screen clear');
     this.on('[data-a=resume]', () => this.togglePause());
     this.on('[data-a=settings]', () => this.settingsMenu(() => { this.paused = false; this.togglePause(); }));
     this.on('[data-a=controls]', () => this.controlsMenu(() => { this.paused = false; this.togglePause(); }));
+    this.on('[data-a=loadout]', () => this.loadoutScreen('pause'));
     this.on('[data-a=leave]', () => { this.endMatch(); this.mainMenu(); });
   }
 
@@ -338,9 +533,17 @@ class App {
     this.resultShown = true;
     this.input.unlock();
     this.input.enabled = false;
+    // rewards: XP towards the Rift Pass and credits for the shop (players only, not spectators)
+    let rewards = '';
+    const me = d.state.players.get(d.localId), res = d.state.result;
+    if (me && res) {
+      const mine = res.players.find((p) => p.id === me.id);
+      const r = this.progress.award({ score: mine?.score ?? me.score, kills: mine?.kills ?? me.kills, assists: mine?.assists ?? me.assists, won: res.winner === me.team, draw: res.winner === -1 });
+      rewards = `<div class="note" style="text-align:center;font-size:16px;margin:6px 0 10px">+${r.xp} XP · <span class="credits">+${r.credits} CR</span> · Rift Pass tier ${this.progress.tier}/${PASS_TIERS}${r.unlocked.length ? `<br>Unlocked: ${r.unlocked.map((u) => esc(rewardLabel(u))).join(' · ')}` : ''}</div>`;
+    }
     setTimeout(() => {
       if (this.driver !== d) return;
-      this.show(`<div class="menu single" style="width:min(860px,96vw)"><div class="panel">${scoreboardHtml(d)}
+      this.show(`<div class="menu single" style="width:min(860px,96vw)"><div class="panel"><div class="scoreboard on results">${scoreboardHtml(d)}</div>${rewards}
         ${d.online ? '' : '<button class="btn primary" data-a="again">Play Again</button>'}<button class="btn" data-a="menu">Return to Menu</button></div></div>`, 'screen clear');
       this.on('[data-a=again]', () => { this.endMatch(); this.startPractice(this.practiceOpts!); });
       this.on('[data-a=menu]', () => { if (d.online) this.net.clearToken(); this.endMatch(); this.mainMenu(); });
@@ -365,8 +568,15 @@ class App {
     this.pollPadMenu();
     const d = this.driver;
     if (!d) { this.view.renderMenu(dt); if (this.screen?.dataset.kind === 'search') this.searchingScreen(); return; }
-    const active = !this.paused && !this.resultShown;
+    if (this.loadoutOpen && d.state.phase !== 'loadout') this.closeLoadoutOverlay();
+    if (this.loadoutOpen) this.updateLoadoutOverlay();
+    const active = !this.paused && !this.resultShown && !this.loadoutOpen;
     this.input.enabled = active;
+    this.input.zoom = this.view.zoom;
+    for (const e of d.state.events) {
+      // the simulation puts you back on the primary at every spawn / Arsenal Run promotion
+      if ((e.t === 'spawn' || e.t === 'arsenal') && e.id === d.localId) this.input.slot = 0;
+    }
     d.update(dt, () => this.input.sample(1 / 30));
     if (d instanceof NetDriver) {
       const r = d.consumeLookReset();

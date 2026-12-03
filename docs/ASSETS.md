@@ -12,7 +12,10 @@ None. No models, textures, sounds or other files were supplied with the reposito
 | NEXUS-09 level geometry (layout, walkways, ramps, pit, bridge, reactor, cover) | `src/shared/map/nexus09.ts`, built by `src/client/render/mapBuilder.ts` | Final layout; visuals are greybox-plus (box/wedge meshes with procedural materials) |
 | Wall / floor / hazard / screen / glow textures | `src/client/render/textures.ts` (canvas-generated) | **Placeholder** — procedural, replace with authored PBR texture sets |
 | Operator character model | `src/client/render/models.ts` `buildOperator` | **Placeholder** — assembled from primitive shapes (boxes/cylinders), simple procedural animation; not a detailed model |
-| VK-7 rifle (world + first-person) | `models.ts` `buildRifle`, `buildViewModel` | **Placeholder** — primitive-built |
+| 7 guns + combat knife (world + first-person) | `src/client/render/weapons.ts` `buildWeapon`, `models.ts` `buildViewModel` | **Placeholder** — primitive-built; each gun has its own silhouette. Sights are open frames with a transparent pane + canvas reticle (holo), a lens tube (LS-3 scope, plus a CSS scope overlay) or iron posts (P4) |
+| Weapon skins, armour sets, reticles | `src/shared/cosmetics.ts` | Recolours of the procedural models / canvas-drawn reticles |
+| Ability icons (DASH, MINE, MEND, SHROUD) | `src/client/ui/icons.ts` | Original inline SVG |
+| ARC MINE, MEND / DASH / SHROUD effects, cloak shimmer | `effects.ts`, `view.ts` | Temporary procedural effects |
 | Ammo stations, spawn pads, reactor, girders, screens | `mapBuilder.ts` | **Placeholder** — primitive-built |
 | Power VFX (tracers, impacts, VOLT orb, gravity well, storm arcs) | `src/client/render/effects.ts` | Temporary — functional procedural effects |
 | Sound effects (rifle, powers, hits, footsteps, UI) | `src/client/audio.ts` (WebAudio synthesis) | **Placeholder** — synthesized, replace with recorded/designed audio |
@@ -25,7 +28,7 @@ No third-party art, audio or fonts are included. Code dependencies (npm): `three
 `three` under MIT.
 
 ## Replacement guidance
-* Models: replace `buildOperator` / `buildRifle` with glTF loads; keep the `CharacterRig` part names
+* Models: replace `buildOperator` / `buildWeapon` with glTF loads (keep each weapon's `sight` line and `hands` grip points); keep the `CharacterRig` part names
   (`torso`, `head`, `armL`, ...) or adapt `animateOperator`. Budget ≈ 15–25k tris per operator, 2 LODs.
 * Textures: keep material slots in `mapBuilder.ts` (one merged mesh per material keeps draw calls low).
 * Put asset files under `src/client/assets/{models,textures,audio}` and record source + licence here.

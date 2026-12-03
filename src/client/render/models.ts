@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { ARMORS } from '../../shared/cosmetics';
+import type { WeaponId } from '../../shared/loadout';
+import { buildWeapon, type WeaponModel } from './weapons';
 
 /**
  * Procedurally modelled assets (created for RIFTBREAK, no external files):
  *  - armoured operator (articulated, ~3k triangles) with procedural animation
- *  - VK-7 Pulse Rifle (third-person and first-person variants)
+ *  - seven guns and a combat knife (see weapons.ts), third- and first-person
  *  - first-person armoured arms
  * These are honest interim assets built from primitives; see docs/ASSETS.md.
  */
@@ -20,11 +23,17 @@ function mat(key: string, make: () => THREE.Material): THREE.Material {
   if (!m) { m = make(); matCache.set(key, m); }
   return m;
 }
-export function teamMaterials(team: number) {
+export const teamGlow = (team: number) => (TEAM_PALETTE[team] ?? TEAM_PALETTE[0]).glow;
+
+/** Armour cosmetics recolour plates and trim; suit lights and visor always keep the team colour. */
+export function teamMaterials(team: number, armorIdx = 0) {
   const p = TEAM_PALETTE[team] ?? TEAM_PALETTE[0];
+  const a = ARMORS[armorIdx] ?? ARMORS[0];
+  const armorCol = a.armor >= 0 ? a.armor : p.armor, trimCol = a.trim >= 0 ? a.trim : p.trim;
+  const metal = a.id === 'chrome' ? 0.95 : 0.65;
   return {
-    armor: mat(`armor${team}`, () => new THREE.MeshStandardMaterial({ color: p.armor, roughness: 0.42, metalness: 0.65 })),
-    trim: mat(`trim${team}`, () => new THREE.MeshStandardMaterial({ color: p.trim, roughness: 0.55, metalness: 0.7 })),
+    armor: mat(`armor${team}:${a.id}`, () => new THREE.MeshStandardMaterial({ color: armorCol, roughness: a.id === 'chrome' ? 0.2 : 0.42, metalness: metal })),
+    trim: mat(`trim${team}:${a.id}`, () => new THREE.MeshStandardMaterial({ color: trimCol, roughness: 0.55, metalness: 0.7 })),
     suit: mat('suit', () => new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.9, metalness: 0.05 })),
     glow: mat(`glow${team}`, () => new THREE.MeshBasicMaterial({ color: p.glow, toneMapped: false })),
     visor: mat(`visor${team}`, () => new THREE.MeshStandardMaterial({ color: 0x05070a, roughness: 0.08, metalness: 0.9, emissive: new THREE.Color(p.glow), emissiveIntensity: 0.55 })),
@@ -40,46 +49,6 @@ function mesh(g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, c
   return o;
 }
 
-// ---------------------------------------------------------------- rifle
-export function buildRifle(glowColor: number, firstPerson = false): THREE.Group {
-  const g = new THREE.Group();
-  const body = mat('gunBody', () => new THREE.MeshStandardMaterial({ color: 0x2b3036, roughness: 0.38, metalness: 0.85 }));
-  const polymer = mat('gunPoly', () => new THREE.MeshStandardMaterial({ color: 0x15181b, roughness: 0.7, metalness: 0.15 }));
-  const accent = mat('gunAccent', () => new THREE.MeshStandardMaterial({ color: 0x8e979f, roughness: 0.25, metalness: 0.95 }));
-  const glow = new THREE.MeshBasicMaterial({ color: glowColor, toneMapped: false });
-  const seg = firstPerson ? 16 : 8;
-  // receiver + upper
-  g.add(mesh(rbox(0.07, 0.1, 0.4, 0.012), body, 0, 0, 0));
-  g.add(mesh(rbox(0.06, 0.035, 0.36, 0.008), accent, 0, 0.065, -0.01));
-  // barrel shroud with vents
-  g.add(mesh(rbox(0.062, 0.075, 0.3, 0.01), body, 0, 0.005, -0.34));
-  for (let i = 0; i < 4; i++) g.add(mesh(new THREE.BoxGeometry(0.064, 0.012, 0.035), polymer, 0, 0.03, -0.25 - i * 0.055));
-  // energy coils around the shroud
-  for (let i = 0; i < 3; i++) {
-    const c = new THREE.Mesh(new THREE.TorusGeometry(0.043, 0.006, 6, seg), glow);
-    c.position.set(0, 0.005, -0.27 - i * 0.07);
-    g.add(c);
-  }
-  // barrel + muzzle brake
-  const barrel = mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.18, seg), accent, 0, 0.005, -0.56);
-  barrel.rotation.x = Math.PI / 2; g.add(barrel);
-  const brake = mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.06, seg), body, 0, 0.005, -0.66);
-  brake.rotation.x = Math.PI / 2; g.add(brake);
-  // optic
-  g.add(mesh(rbox(0.045, 0.05, 0.12, 0.01), polymer, 0, 0.105, 0.02));
-  const lens = new THREE.Mesh(new THREE.TorusGeometry(0.019, 0.004, 6, seg), glow);
-  lens.position.set(0, 0.11, -0.042); g.add(lens);
-  // grip, magazine (separate object so reloads can animate it), stock
-  const grip = mesh(rbox(0.045, 0.12, 0.05, 0.01), polymer, 0, -0.1, 0.1); grip.rotation.x = 0.3; g.add(grip);
-  const mag = mesh(rbox(0.045, 0.15, 0.075, 0.008), polymer, 0, -0.11, -0.08); mag.rotation.x = -0.15; mag.name = 'mag';
-  const magGlow = mesh(new THREE.BoxGeometry(0.047, 0.02, 0.02), glow, 0, -0.04, 0.0); mag.add(magGlow);
-  g.add(mag);
-  g.add(mesh(rbox(0.05, 0.07, 0.22, 0.012), polymer, 0, -0.01, 0.3));
-  g.add(mesh(rbox(0.055, 0.1, 0.05, 0.012), body, 0, -0.025, 0.42));
-  const muzzle = new THREE.Object3D(); muzzle.name = 'muzzle'; muzzle.position.set(0, 0.005, -0.7); g.add(muzzle);
-  return g;
-}
-
 // ---------------------------------------------------------------- operator
 export interface CharacterRig {
   root: THREE.Group;
@@ -87,13 +56,16 @@ export interface CharacterRig {
   legL: THREE.Object3D; legR: THREE.Object3D; kneeL: THREE.Object3D; kneeR: THREE.Object3D;
   armPivot: THREE.Object3D;
   rifle: THREE.Group;
+  /** weapon:skin currently held (rebuilt when it changes). */
+  weaponKey: string;
+  team: number;
   phase: number;
   deathT: number;
   glowMats: THREE.Material[];
 }
 
-export function buildOperator(team: number): CharacterRig {
-  const m = teamMaterials(team);
+export function buildOperator(team: number, armor = 0): CharacterRig {
+  const m = teamMaterials(team, armor);
   const root = new THREE.Group();
   const hips = new THREE.Object3D(); hips.position.y = 0.95; root.add(hips);
   hips.add(mesh(rbox(0.34, 0.17, 0.24, 0.04), m.armor, 0, 0, 0));
@@ -146,12 +118,26 @@ export function buildOperator(team: number): CharacterRig {
     el.add(mesh(rbox(0.09, 0.09, 0.11, 0.02), m.trim, 0, -0.29, 0));
   };
   arm(1, 0.05, 0.25); arm(-1, 0.35, 0.55);
-  const rifle = buildRifle(TEAM_PALETTE[team]?.glow ?? 0x7fe3ff);
+  const rifle = new THREE.Group();
   rifle.position.set(0.08, -0.05, -0.38);
   armPivot.add(rifle);
 
   root.traverse((o) => { (o as THREE.Mesh).receiveShadow = false; });
-  return { root, hips, spine, head, legL: L.pivot, legR: R.pivot, kneeL: L.knee, kneeR: R.knee, armPivot, rifle, phase: 0, deathT: 0, glowMats: [m.glow] };
+  const rig: CharacterRig = { root, hips, spine, head, legL: L.pivot, legR: R.pivot, kneeL: L.knee, kneeR: R.knee, armPivot, rifle, weaponKey: '', team, phase: 0, deathT: 0, glowMats: [m.glow] };
+  setRigWeapon(rig, 'vk7', 0);
+  return rig;
+}
+
+/** Swap the gun an operator is holding (third person). */
+export function setRigWeapon(rig: CharacterRig, id: WeaponId, skin: number) {
+  const key = `${id}:${skin}`;
+  if (rig.weaponKey === key) return;
+  rig.weaponKey = key;
+  rig.rifle.clear();
+  const w = buildWeapon(id, { teamGlow: teamGlow(rig.team), skin });
+  if (id === 'knife') { w.group.position.set(0.02, -0.03, 0.2); w.group.rotation.x = -0.4; }
+  if (id === 'p4') w.group.position.set(-0.04, 0.02, 0.12);
+  rig.rifle.add(w.group);
 }
 
 /** Procedural animation: walk cycle, aim pitch, sprint lean, death collapse. */
@@ -183,35 +169,42 @@ export function animateOperator(r: CharacterRig, dt: number, speed: number, pitc
 // ---------------------------------------------------------------- first-person view model
 export interface ViewModel {
   root: THREE.Group;
+  /** Weapon + hands; animated relative to root. */
   rifle: THREE.Group;
-  mag: THREE.Object3D;
+  weapon: WeaponModel;
+  id: WeaponId;
+  mag: THREE.Object3D | null;
   muzzle: THREE.Object3D;
   flash: THREE.Sprite;
   flashLight: THREE.PointLight | null;
 }
 
-export function buildViewModel(team: number, glowTex: THREE.Texture, withLight: boolean): ViewModel {
-  const m = teamMaterials(team);
+export interface ViewModelOpts { team: number; weapon: WeaponId; skin: number; armor: number; reticle: number }
+
+export function buildViewModel(o: ViewModelOpts, glowTex: THREE.Texture, withLight: boolean): ViewModel {
+  const m = teamMaterials(o.team, o.armor);
   const root = new THREE.Group();
-  const rifle = buildRifle(TEAM_PALETTE[team]?.glow ?? 0x7fe3ff, true);
+  const rifle = new THREE.Group();
   root.add(rifle);
-  // forearms + gloves
-  const arm = (x: number, z: number, rx: number, ry: number) => {
+  const weapon = buildWeapon(o.weapon, { teamGlow: teamGlow(o.team), skin: o.skin, reticle: o.reticle, firstPerson: true });
+  rifle.add(weapon.group);
+  // forearms + gloves, placed at the weapon's grip points
+  const arm = (p: THREE.Vector3, rx: number, ry: number) => {
     const a = new THREE.Group();
     a.add(mesh(cap(0.05, 0.28), m.suit, 0, 0, 0, false));
     a.add(mesh(rbox(0.11, 0.22, 0.11, 0.03), m.armor, 0, 0.02, 0, false));
     a.add(mesh(rbox(0.1, 0.09, 0.12, 0.025), m.trim, 0, -0.2, 0.0, false));
-    a.position.set(x, -0.09, z); a.rotation.set(rx, ry, 0);
+    a.position.copy(p); a.rotation.set(rx, ry, 0);
     rifle.add(a);
   };
-  arm(0.03, 0.2, 1.35, 0.15);   // trigger hand
-  arm(-0.02, -0.25, 1.5, -0.3); // support hand under the shroud
-  const mag = rifle.getObjectByName('mag')!;
-  const muzzle = rifle.getObjectByName('muzzle')!;
+  const [trig, sup] = weapon.hands;
+  arm(trig, o.weapon === 'knife' ? 1.2 : 1.35, 0.15);
+  if (sup) arm(sup, o.weapon === 'p4' ? 1.2 : 1.5, o.weapon === 'p4' ? -0.15 : -0.3);
   const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffd9a0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
-  flash.scale.set(0.35, 0.35, 0.35);
-  muzzle.add(flash);
+  flash.scale.setScalar(o.weapon === 'bv12' || o.weapon === 'hx2' ? 0.45 : o.weapon === 'p4' || o.weapon === 'rk9' ? 0.25 : 0.35);
+  weapon.muzzle.add(flash);
+  if (o.weapon === 'knife') flash.visible = false;
   let flashLight: THREE.PointLight | null = null;
-  if (withLight) { flashLight = new THREE.PointLight(0xffc080, 0, 6, 2); muzzle.add(flashLight); }
-  return { root, rifle, mag, muzzle, flash, flashLight };
+  if (withLight && o.weapon !== 'knife') { flashLight = new THREE.PointLight(0xffc080, 0, 6, 2); weapon.muzzle.add(flashLight); }
+  return { root, rifle, weapon, id: o.weapon, mag: weapon.mag, muzzle: weapon.muzzle, flash, flashLight };
 }

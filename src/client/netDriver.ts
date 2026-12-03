@@ -1,7 +1,9 @@
 import { TICK_DT } from '../shared/config';
 import { NEXUS_09 } from '../shared/map/nexus09';
 import { lerp, v3, wrapAngle, type Vec3 } from '../shared/math';
-import { PF, PROJ_KINDS, type MatchInfo, type ServerMsg, type Snapshot } from '../shared/net/protocol';
+import { FIELD_KINDS, PF, PROJ_KINDS, type MatchInfo, type ServerMsg, type Snapshot } from '../shared/net/protocol';
+import { MODES } from '../shared/modes';
+import { decodeLoadout, encodeLoadout, speedMul, type Loadout } from '../shared/loadout';
 import { stepMovement, type MoveBody } from '../shared/sim/movement';
 import type { InputCmd } from '../shared/sim/types';
 import { World } from '../shared/world/world';
@@ -37,6 +39,8 @@ export class NetDriver implements MatchDriver {
   private projBase: Vec3[] = [];
   private seenLocal = false;
   private lookReset: { yaw: number; pitch: number } | null = null;
+  /** Weapon slot in effect for the next predicted movement tick (matches the server's ordering). */
+  private predSlot = 0;
 
   /** Returns (once) a look direction the input system should snap to, e.g. after respawning. */
   consumeLookReset(): { yaw: number; pitch: number } | null { const r = this.lookReset; this.lookReset = null; return r; }
@@ -45,7 +49,7 @@ export class NetDriver implements MatchDriver {
     this.world = world ?? new World(NEXUS_09);
     this.localId = info.you;
     this.state = {
-      info, phase: 'warmup', timeLeft: info.cfg.timeLimit, warmupLeft: info.cfg.warmup, scores: [0, 0],
+      info, phase: (info.cfg.loadout ?? 0) > 0 ? 'loadout' : 'warmup', timeLeft: info.cfg.timeLimit, warmupLeft: info.cfg.warmup, loadoutLeft: info.cfg.loadout ?? 0, scores: [0, 0],
       players: new Map(), projectiles: [], fields: [], stations: [], events: [], result: null, ping: 0,
     };
     for (const r of info.roster) this.state.players.set(r.id, newViewPlayer(r));
@@ -60,7 +64,7 @@ export class NetDriver implements MatchDriver {
 
   private onSnap(s: Snapshot) {
     const st = this.state;
-    st.phase = s.phase; st.timeLeft = s.timeLeft; st.warmupLeft = s.warmupLeft; st.scores = s.scores;
+    st.phase = s.phase; st.timeLeft = s.timeLeft; st.warmupLeft = s.warmupLeft; st.loadoutLeft = s.loadoutLeft ?? 0; st.scores = s.scores;
     st.stations = s.stations ?? [];
     this.serverTime = s.time; this.recvAt = this.clock;
     const map = new Map<number, number[]>();
@@ -76,6 +80,8 @@ export class NetDriver implements MatchDriver {
       v.spawnProtect = !!(f & PF.spawnProtect); v.firing = !!(f & PF.firing);
       v.ammo = t[8]; v.reserve = t[9]; v.voltCd = t[10]; v.gravityCd = t[11]; v.disrupted = t[12]; v.reloadTimer = t[13];
       v.vel.x = t[14]; v.vel.y = t[15]; v.vel.z = t[16]; v.respawnTimer = t[19];
+      v.loadout = decodeLoadout(t[21], false); v.nextLoadout = decodeLoadout(t[22]); v.slot = t[23] ?? 0; v.cosmetic = t[24] ?? 0; v.arsenal = t[25] ?? 0;
+      v.ready = !!(f & PF.ready); v.cloaked = !!(f & PF.cloaked);
       if (t[0] === this.localId) {
         // first sighting / respawn: adopt the server's spawn facing for our local look
         if ((v.alive && !this.localAlive) || !this.seenLocal) this.lookReset = { yaw: t[4], pitch: 0 };
@@ -89,7 +95,7 @@ export class NetDriver implements MatchDriver {
     }
     st.projectiles = s.projectiles.map((p) => ({ id: p[0], kind: PROJ_KINDS[p[1]], team: p[2], pos: v3(p[3], p[4], p[5]), vel: v3(p[6], p[7], p[8]) }));
     this.projBase = s.projectiles.map((p) => v3(p[3], p[4], p[5]));
-    st.fields = s.fields.map((f) => ({ id: f[0], kind: f[1] === 0 ? 'gravity' : 'storm', team: f[2], pos: v3(f[3], f[4], f[5]), radius: f[6], life: f[7], maxLife: f[8] }));
+    st.fields = s.fields.map((f) => ({ id: f[0], kind: FIELD_KINDS[f[1]] ?? 'storm', team: f[2], pos: v3(f[3], f[4], f[5]), radius: f[6], life: f[7], maxLife: f[8] }));
     // kill / hit stats are only sent periodically; keep the scoreboard responsive using events
     for (const e of s.events) {
       st.events.push(e);
@@ -108,10 +114,11 @@ export class NetDriver implements MatchDriver {
     b.pos.x = t[1]; b.pos.y = t[2]; b.pos.z = t[3];
     b.vel.x = t[14]; b.vel.y = t[15]; b.vel.z = t[16]; b.ext.x = t[17]; b.ext.z = t[18];
     b.grounded = !!(t[7] & PF.grounded);
+    this.predSlot = t[23] ?? 0;
     this.pending = this.pending.filter((c) => c.seq > ack);
     const wasAlive = this.localAlive;
     this.localAlive = alive;
-    if (alive && this.state.phase !== 'warmup') for (const c of this.pending) this.predict(c);
+    if (alive && this.movable()) for (const c of this.pending) this.predict(c);
     // smooth small corrections, snap large ones (respawn / big pull)
     if (wasAlive && alive) {
       const dx = before.x - b.pos.x, dy = before.y - b.pos.y, dz = before.z - b.pos.z;
@@ -120,9 +127,15 @@ export class NetDriver implements MatchDriver {
     } else { this.visOffset.x = this.visOffset.y = this.visOffset.z = 0; }
   }
 
+  /** Movement is frozen during loadout selection, the countdown and after the end. */
+  private movable() { const ph = this.state.phase; return ph === 'live'; }
+
   private predict(c: InputCmd) {
     const b = this.body;
-    stepMovement(b, c, TICK_DT, this.world, true, b.ext);
+    const me = this.state.players.get(this.localId);
+    // the server moves with the slot held at the start of the tick, then applies the switch
+    stepMovement(b, c, TICK_DT, this.world, true, b.ext, me ? speedMul(me.loadout, this.predSlot) : 1, (MODES[this.state.info.cfg.mode] ?? MODES.clash).gravityMul);
+    this.predSlot = c.slot === 1 ? 1 : 0;
     const decay = Math.exp(-5 * TICK_DT);
     b.ext.x *= decay; b.ext.z *= decay;
   }
@@ -138,7 +151,7 @@ export class NetDriver implements MatchDriver {
         this.pending.push(c);
         if (this.pending.length > 120) this.pending.shift();
         this.outbox.push(c);
-        if (this.localAlive && this.state.phase !== 'warmup' && this.state.phase !== 'ended') this.predict(c);
+        if (this.localAlive && this.movable()) this.predict(c);
       }
     }
     if (this.outbox.length) { this.net.send({ t: 'input', cmds: this.outbox }); this.outbox = []; }
@@ -192,6 +205,9 @@ export class NetDriver implements MatchDriver {
     const me = this.state.players.get(this.localId);
     if (me) { me.yaw = yaw; me.pitch = pitch; }
   }
+
+  setLoadout(l: Loadout, cosmetic?: number) { this.net.send({ t: 'loadout', code: encodeLoadout(l), cos: cosmetic }); }
+  setReady(ready: boolean) { this.net.send({ t: 'ready', ready }); }
 
   leave() {
     this.net.send({ t: 'leaveMatch' });

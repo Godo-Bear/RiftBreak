@@ -1,8 +1,19 @@
 # RIFTBREAK
 
-Original futuristic competitive sci-fi FPS: Team Clash (1v1–5v5) on NEXUS-09, a rifle plus two powers —
-**VOLT** (disrupting energy bolt) and **GRAVITY** (pull grenade) — that fuse into **STORM WELL**. Bots fill
-empty slots with four personalities and four difficulties and follow the same rules as players.
+Original futuristic competitive sci-fi FPS on NEXUS-09 (1v1–5v5). Bots fill empty slots with four personalities
+and four difficulties and follow the same rules as players.
+
+* **Modes:** Team Clash · Arsenal Run (every kill swaps your gun down a ladder; a knife kill at the end wins) ·
+  Low-G Clash (35% gravity) · Overcharge (ability cooldowns ×0.35). All modes work online and offline with bots.
+* **Loadout phase:** every match opens with a 30 s loadout screen (skipped as soon as every human is ready).
+* **Weapons:** VK-7 rifle, RK-9 SMG, LS-3 marksman (scope), BV-12 shotgun, BX-3 burst rifle, HX-2 LMG, P4 pistol,
+  combat knife. Primary + secondary slot; the secondary starts as the knife and can hold any owned gun.
+* **Powers:** Q = VOLT / PHASE DASH / ARC MINE, E = GRAVITY / MEND / SHROUD; VOLT + GRAVITY fuse into
+  **STORM WELL**. Gear: extended mags, quick hands, stim regen, light stride.
+* **Progression:** credits and XP from every match; a shop for guns and cosmetics (weapon skins, armour, reticles);
+  a free 30-tier Rift Pass. Credits cannot be bought with real money. Progress is saved in the browser
+  (`localStorage`) because there are no accounts; the server validates that loadouts are legal but cannot verify
+  ownership.
 
 ## Run
 Requires Node 20+.
@@ -55,14 +66,16 @@ Test locally in the Workers runtime with `npm run cf:dev` (http://localhost:8787
 | Action | Keyboard / mouse | Gamepad (standard) |
 |---|---|---|
 | Move / look | WASD / mouse | left stick / right stick |
-| Fire / aim | LMB / RMB | RT / LT |
+| Fire / aim down sights | LMB / RMB | RT / LT |
+| Primary / secondary weapon | 1 / 2, mouse wheel | Y |
 | Jump / sprint | Space / Shift | A / L3 |
 | Reload | R | X |
-| VOLT / GRAVITY | Q / E | LB / RB |
-| STORM WELL (fuse) | F, or Q+E together | Y |
+| Q power / E power | Q / E | LB / RB |
+| STORM WELL (fuse, needs VOLT + GRAVITY) | F, or Q+E together | D-pad up |
 | Scoreboard / pause | Tab / Esc | Back / Start |
 
-Touch controls appear automatically on touch devices (graphics default to LOW there).
+Touch controls (including SWAP) appear automatically on touch devices (graphics default to LOW there).
+Look sensitivity is divided by the sight's magnification while aiming.
 
 ## Docs
 `docs/ARCHITECTURE.md`, `docs/ASSETS.md` (asset inventory and placeholders), `docs/TESTING.md`.

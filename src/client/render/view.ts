@@ -5,18 +5,26 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { World } from '../../shared/world/world';
-import { PLAYER, RIFLE } from '../../shared/config';
+import { PLAYER, POWERS } from '../../shared/config';
+import { reloadTime, weaponIn, WEAPONS, type WeaponId } from '../../shared/loadout';
+import { decodeCosmetic } from '../../shared/cosmetics';
 import type { MapDef } from '../../shared/map/types';
 import { v3, type Vec3 } from '../../shared/math';
 import type { MatchDriver, ViewPlayer } from '../state';
 import { Effects } from './effects';
 import { buildMap, type MapVisual } from './mapBuilder';
-import { animateOperator, buildOperator, buildViewModel, type CharacterRig, type ViewModel } from './models';
+import { animateOperator, buildOperator, buildViewModel, setRigWeapon, type CharacterRig, type ViewModel } from './models';
 import { glowTexture } from './textures';
 
 export type Quality = 'low' | 'medium' | 'high';
 
-interface Avatar { rig: CharacterRig; last: Vec3; speed: number }
+interface Avatar { rig: CharacterRig; last: Vec3; speed: number; armor: number; cloak: string }
+
+const CLOAK = {
+  ally: new THREE.MeshBasicMaterial({ color: 0x9fc8ff, transparent: true, opacity: 0.28, depthWrite: false }),
+  near: new THREE.MeshBasicMaterial({ color: 0xc8d8ff, transparent: true, opacity: 0.16, depthWrite: false }),
+  far: new THREE.MeshBasicMaterial({ color: 0xc8d8ff, transparent: true, opacity: 0.035, depthWrite: false }),
+};
 
 export class SceneView {
   readonly renderer: THREE.WebGLRenderer;
@@ -29,7 +37,16 @@ export class SceneView {
   readonly effects: Effects;
   private avatars = new Map<number, Avatar>();
   private vm: ViewModel | null = null;
-  private vmTeam = -1;
+  private vmKey = '';
+  /** Equipped reticle cosmetic (local only). */
+  reticle = 0;
+  /** Current ADS magnification (1 = none); the input scales look sensitivity by it. */
+  zoom = 1;
+  /** Fully aimed through a scope: the HUD draws the scope overlay and the gun is hidden. */
+  scoped = false;
+  private drawK = 1;
+  private vmSlot = -1;
+  private slashT = 0;
   private glow: THREE.Texture;
   private t = 0;
   fov = 78;
@@ -87,6 +104,9 @@ export class SceneView {
     this.scene.add(this.effects.root);
 
     // viewmodel lighting (rendered in its own pass so it never clips into walls)
+    // metallic guns need an environment to reflect, otherwise they render as black silhouettes
+    this.viewScene.environment = env;
+    this.viewScene.environmentIntensity = 0.55;
     this.viewScene.add(new THREE.HemisphereLight(0xbfd8ff, 0x202020, 1.4));
     const key = new THREE.DirectionalLight(0xffffff, 1.4); key.position.set(1, 2, 1); this.viewScene.add(key);
     this.viewScene.add(this.viewCam);
@@ -112,19 +132,36 @@ export class SceneView {
   private avatar(p: ViewPlayer): Avatar {
     let a = this.avatars.get(p.id);
     if (!a) {
-      a = { rig: buildOperator(p.team), last: v3(p.pos.x, p.pos.y, p.pos.z), speed: 0 };
+      const armor = decodeCosmetic(p.cosmetic).armor;
+      a = { rig: buildOperator(p.team, armor), last: v3(p.pos.x, p.pos.y, p.pos.z), speed: 0, armor, cloak: 'none' };
       this.scene.add(a.rig.root);
       this.avatars.set(p.id, a);
     }
     return a;
   }
 
-  private ensureViewModel(team: number) {
-    if (this.vm && this.vmTeam === team) return;
+  private ensureViewModel(me: ViewPlayer) {
+    const weapon = weaponIn(me.loadout, me.slot);
+    const c = decodeCosmetic(me.cosmetic);
+    const key = `${me.team}:${weapon}:${c.skin}:${c.armor}:${this.reticle}`;
+    if (this.vm && this.vmKey === key) return;
     if (this.vm) this.viewCam.remove(this.vm.root);
-    this.vm = buildViewModel(team, this.glow, this.quality === 'high');
-    this.vmTeam = team;
+    this.vm = buildViewModel({ team: me.team, weapon, skin: c.skin, armor: c.armor, reticle: this.reticle }, this.glow, this.quality === 'high');
+    this.vmKey = key;
     this.viewCam.add(this.vm.root);
+  }
+
+  /** SHROUD: cloaked operators are drawn as a faint shimmer (near-invisible to enemies beyond range). */
+  private applyCloak(av: Avatar, p: ViewPlayer, friendly: boolean, dist: number) {
+    const state = !p.cloaked || !p.alive ? 'none' : friendly ? 'ally' : dist > POWERS.shroud.range ? 'far' : 'near';
+    if (state === av.cloak) return;
+    av.cloak = state;
+    av.rig.root.traverse((o) => {
+      const mm = o as THREE.Mesh;
+      if (!mm.isMesh) return;
+      if (state === 'none') { if (mm.userData.mat) mm.material = mm.userData.mat; }
+      else { if (!mm.userData.mat) mm.userData.mat = mm.material; mm.material = CLOAK[state as keyof typeof CLOAK]; }
+    });
   }
 
   /** Menu backdrop: slow cinematic orbit around the reactor. */
@@ -146,8 +183,12 @@ export class SceneView {
     const me = d.localId >= 0 ? st.players.get(d.localId) : undefined;
 
     // characters
+    const myTeam = me ? me.team : -1;
     for (const p of st.players.values()) {
-      const av = this.avatar(p);
+      let av = this.avatar(p);
+      const armor = decodeCosmetic(p.cosmetic).armor;
+      if (armor !== av.armor) { this.scene.remove(av.rig.root); this.avatars.delete(p.id); av = this.avatar(p); }
+      setRigWeapon(av.rig, weaponIn(p.loadout, p.slot), decodeCosmetic(p.cosmetic).skin);
       d.renderPos(p.id, tmp);
       const moved = Math.hypot(tmp.x - av.last.x, tmp.z - av.last.z);
       av.speed = av.speed * 0.8 + (dt > 0 ? Math.min(12, moved / dt) : 0) * 0.2;
@@ -158,6 +199,10 @@ export class SceneView {
       av.rig.root.position.set(tmp.x, tmp.y, tmp.z);
       av.rig.root.rotation.y = p.yaw;
       animateOperator(av.rig, dt, av.speed, p.pitch, p.sprinting, p.grounded, p.alive);
+      if (av.rig.root.visible) {
+        const cp = this.camera.position;
+        this.applyCloak(av, p, myTeam < 0 || p.team === myTeam, Math.hypot(tmp.x - cp.x, tmp.y - cp.y, tmp.z - cp.z));
+      }
     }
     for (const [id, av] of this.avatars) if (!st.players.has(id)) { this.scene.remove(av.rig.root); this.avatars.delete(id); }
 
@@ -165,10 +210,13 @@ export class SceneView {
     for (const e of st.events) {
       if (e.t === 'shot') {
         const shooter = st.players.get(e.id);
-        if (e.id === d.localId) { this.recoil = Math.min(1, this.recoil + 0.35); this.flashT = 0.05; }
+        const W = shooter ? WEAPONS[weaponIn(shooter.loadout, shooter.slot)] : null;
+        if (W?.melee) { if (e.id === d.localId) this.slashT = 0.28; continue; }
+        if (e.id === d.localId) { this.recoil = Math.min(1.4, this.recoil + 0.3 * (W?.kick ?? 1) * (1 - this.adsK * 0.45)); this.flashT = 0.05; }
         this.effects.tracer(e.from, e.to, shooter?.team ?? 0, e.hit >= 0);
       } else if (e.t === 'burst') this.effects.burst(e.kind, e.pos);
       else if (e.t === 'chain') this.effects.chain(e.pts);
+      else if (e.t === 'ability') { const ap = st.players.get(e.id); if (ap) this.effects.ability(e.kind, ap.pos, ap.team); }
     }
     this.effects.syncProjectiles(st.projectiles, this.t);
     this.effects.syncFields(st.fields, this.t);
@@ -207,46 +255,75 @@ export class SceneView {
         this.camera.lookAt(0, 0, 0);
       }
     }
-    const targetFov = this.fov - this.adsK * 22;
+    // true optical zoom: the magnification of the held sight, eased in with the ADS amount
+    const W = me && me.alive ? WEAPONS[weaponIn(me.loadout, me.slot)] : null;
+    this.zoom = W ? 1 + (W.adsZoom - 1) * this.adsK : 1;
+    if (!fpv) this.adsK = 0;
+    const targetFov = (2 * Math.atan(Math.tan((this.fov * Math.PI) / 360) / this.zoom) * 180) / Math.PI;
     if (Math.abs(this.camera.fov - targetFov) > 0.01) { this.camera.fov = targetFov; this.camera.updateProjectionMatrix(); }
     this.draw(fpv);
   }
 
   private updateViewModel(dt: number, me: ViewPlayer, look: { yaw: number; pitch: number }) {
-    this.ensureViewModel(me.team);
+    this.ensureViewModel(me);
     const vm = this.vm!;
+    const W = WEAPONS[vm.id as WeaponId];
     const speed = Math.hypot(me.vel.x, me.vel.z);
-    this.adsK += ((me.aiming && me.reloadTimer <= 0 ? 1 : 0) - this.adsK) * Math.min(1, dt * 12);
+    // weapon swap: lower the old one off-screen and raise the new one over its draw time
+    if (me.slot !== this.vmSlot) { if (this.vmSlot >= 0) this.drawK = 0; this.vmSlot = me.slot; }
+    this.drawK = Math.min(1, this.drawK + dt / Math.max(0.15, W.drawTime));
+    const canAim = !W.melee && me.reloadTimer <= 0 && this.drawK > 0.8 && !me.sprinting;
+    this.adsK += ((me.aiming && canAim ? 1 : 0) - this.adsK) * Math.min(1, dt * (2.2 / Math.max(0.08, W.adsTime)));
+    if (this.adsK > 0.995) this.adsK = 1;
     this.sprintK += ((me.sprinting ? 1 : 0) - this.sprintK) * Math.min(1, dt * 8);
     this.bobPhase += dt * (me.grounded ? speed * 1.6 : 0);
-    const bob = Math.min(1, speed / 6) * (1 - this.adsK * 0.8);
-    // sway follows look delta
+    const bob = Math.min(1, speed / 6) * (1 - this.adsK * 0.9);
+    // sway follows look delta (much steadier when aimed)
+    const steady = 1 - this.adsK * 0.75;
     const dy = (look.yaw - this.lastYaw), dp = look.pitch - this.lastPitch;
     this.lastYaw = look.yaw; this.lastPitch = look.pitch;
-    this.swayX += (Math.max(-0.06, Math.min(0.06, dy * 0.6)) - this.swayX) * Math.min(1, dt * 10);
-    this.swayY += (Math.max(-0.06, Math.min(0.06, dp * 0.6)) - this.swayY) * Math.min(1, dt * 10);
+    this.swayX += (Math.max(-0.06, Math.min(0.06, dy * 0.6)) * steady - this.swayX) * Math.min(1, dt * 10);
+    this.swayY += (Math.max(-0.06, Math.min(0.06, dp * 0.6)) * steady - this.swayY) * Math.min(1, dt * 10);
     this.recoil = Math.max(0, this.recoil - dt * 6);
     this.kick += (this.recoil - this.kick) * Math.min(1, dt * 30);
-    // reload choreography: tilt, drop the magazine, seat a fresh one
+    // reload choreography: tilt, drop the magazine (or work the pump), seat a fresh one
     let reloadTilt = 0, magDrop = 0;
     if (me.reloadTimer > 0) {
-      const k = 1 - me.reloadTimer / RIFLE.reloadTime;
+      const k = 1 - me.reloadTimer / reloadTime(me.loadout, me.slot);
       reloadTilt = Math.sin(Math.min(1, k * 1.15) * Math.PI) * 0.55;
       magDrop = k < 0.35 ? k / 0.35 : k < 0.55 ? 1 : Math.max(0, 1 - (k - 0.55) / 0.3);
     }
-    const hip = new THREE.Vector3(0.2, -0.2, -0.42), ads = new THREE.Vector3(0, -0.118, -0.3);
+    // hip position per weapon class; ADS puts the sight centre exactly on the screen centre
+    const sgt = vm.weapon.sight;
+    const hip = W.melee ? new THREE.Vector3(0.17, -0.15, -0.33) : vm.id === 'p4' ? new THREE.Vector3(0.17, -0.17, -0.38) : new THREE.Vector3(0.2, -0.2, -0.42);
+    const ads = new THREE.Vector3(0, -sgt.y, -sgt.eye - sgt.z);
     const p = hip.lerp(ads, this.adsK);
     p.x += Math.sin(this.bobPhase) * 0.012 * bob - this.swayX * 0.4;
-    p.y += Math.abs(Math.cos(this.bobPhase)) * 0.012 * bob + this.swayY * 0.3 - this.sprintK * 0.08 - reloadTilt * 0.06;
-    p.z += this.kick * 0.06;
+    p.y += Math.abs(Math.cos(this.bobPhase)) * 0.012 * bob + this.swayY * 0.3 - this.sprintK * 0.08 - reloadTilt * 0.06 - (1 - this.drawK) * 0.35;
+    p.z += this.kick * (0.06 - this.adsK * 0.03);
     vm.root.position.copy(p);
-    vm.root.rotation.set(this.kick * 0.12 + this.swayY - this.sprintK * 0.35 + reloadTilt * 0.4, this.swayX + this.sprintK * 0.55, -reloadTilt * 0.9 + this.sprintK * 0.25);
-    vm.mag.position.y = -0.11 - magDrop * 0.35;
-    vm.mag.visible = magDrop < 0.95;
-    // muzzle flash
+    let rx = this.kick * (0.12 - this.adsK * 0.07) + this.swayY - this.sprintK * 0.35 + reloadTilt * 0.4 - (1 - this.drawK) * 0.6;
+    let ry = this.swayX + this.sprintK * 0.55, rz = -reloadTilt * 0.9 + this.sprintK * 0.25;
+    // knife slash: a quick diagonal swipe across the screen
+    this.slashT = Math.max(0, this.slashT - dt);
+    if (W.melee) {
+      const k = this.slashT > 0 ? 1 - this.slashT / 0.28 : 0;
+      const sw = this.slashT > 0 ? Math.sin(k * Math.PI) : 0;
+      rx += 0.35 - sw * 0.6; ry += 0.35 + (k - 0.5) * sw * 2.2; rz += 0.15 - sw * 0.9;
+      vm.root.position.x -= sw * 0.18; vm.root.position.z -= sw * 0.12;
+    }
+    vm.root.rotation.set(rx, ry, rz);
+    if (vm.mag) {
+      if (vm.id === 'bv12') { vm.mag.position.z = vm.weapon.magRest.z + magDrop * 0.08; }
+      else { vm.mag.position.y = vm.weapon.magRest.y - magDrop * 0.35; vm.mag.visible = magDrop < 0.95; }
+    }
+    // a scope fills the screen at full aim; the HUD draws the scope overlay
+    this.scoped = W.sight === 'scope' && this.adsK > 0.85;
+    vm.root.visible = !this.scoped;
+    // muzzle flash (dimmer when aimed so it does not hide the target)
     this.flashT -= dt;
     const on = this.flashT > 0;
-    vm.flash.material.opacity = on ? 1 : 0;
+    vm.flash.material.opacity = on ? 1 - this.adsK * 0.6 : 0;
     vm.flash.material.rotation = Math.random() * 6;
     if (vm.flashLight) vm.flashLight.intensity = on ? 8 : 0;
   }
@@ -285,7 +362,7 @@ export class SceneView {
     for (const av of this.avatars.values()) this.scene.remove(av.rig.root);
     this.avatars.clear();
     this.effects.clear();
-    this.adsK = 0;
+    this.adsK = 0; this.zoom = 1; this.scoped = false; this.vmSlot = -1; this.drawK = 1;
   }
 
   get adsAmount() { return this.adsK; }

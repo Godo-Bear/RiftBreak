@@ -4,6 +4,7 @@ import type { MatchPlan } from '../shared/match/matchmaker';
 import type { NavGrid } from '../shared/nav/navgrid';
 import { matchResult, rosterOf, snapshot, statsOf, type MatchInfo, type ServerMsg } from '../shared/net/protocol';
 import { Game } from '../shared/sim/game';
+import { decodeLoadout } from '../shared/loadout';
 import { teamClashConfig } from '../shared/sim/teamclash';
 import type { GameEvent, InputCmd } from '../shared/sim/types';
 
@@ -32,7 +33,7 @@ export class MatchSession {
   private emptySince = -1;
 
   constructor(readonly id: string, plan: MatchPlan, seed: number, nav: NavGrid, tokenOf: (clientId: string) => string) {
-    const cfg = teamClashConfig(plan.teamSize);
+    const cfg = teamClashConfig(plan.teamSize, { mode: plan.mode });
     this.game = new Game(NEXUS_09, cfg, seed, nav);
     for (const s of plan.slots) {
       const p = this.game.addPlayer({ name: s.name, team: s.team, controller: s.kind, personality: s.personality, difficulty: s.difficulty });
@@ -60,6 +61,20 @@ export class MatchSession {
     const q = this.inputQ.get(pid)!;
     for (const c of cmds) if (c.seq > (q.length ? q[q.length - 1].seq : p.lastProcessedSeq)) q.push(c);
     while (q.length > MAX_QUEUED_INPUTS) q.shift(); // bound added latency
+  }
+
+  /** Loadout choice for the client's own slot (validated by decodeLoadout). */
+  setLoadout(clientId: string, code: unknown, cos?: unknown) {
+    const pid = this.clients.get(clientId);
+    if (pid === undefined || pid < 0) return;
+    this.game.setLoadout(pid, decodeLoadout(code));
+    if (typeof cos === 'number') this.game.setCosmetic(pid, cos);
+  }
+
+  setReady(clientId: string, ready: boolean) {
+    const pid = this.clients.get(clientId);
+    if (pid === undefined || pid < 0) return;
+    this.game.setReady(pid, ready);
   }
 
   /** A human dropped: a bot takes over the same slot (no new player is created). */

@@ -21,11 +21,17 @@
   (twice, same token) without duplicates, malformed input, private bot-only match, abandoned-match cleanup.
 * `tests/rules.test.ts` — Team Clash scoring, assists, respawn timing, friendly fire, spawn protection, score/time
   limits, single end event, hazard deaths, protocol sanitising, snapshot serialisation.
+* `tests/modes.test.ts` — 30 s loadout phase (waits for humans, skips when all ready, frozen players, loadout applied
+  immediately), Arsenal Run ladder + knife win + time-out tiebreak, Low-G jump height, Overcharge cooldowns,
+  cosmetic encoding (visual only), mode-separated matchmaking queues and lobby mode selection.
 * `tests/world.test.ts` — map symmetry, levels present, raycasts, nav reachability (enemy spawn, walkway, pit and back),
   a character physically walking up the ramps to the walkway, nav nodes clear of geometry.
 
 ## Notes / tolerances
 * Geometry penetration check uses a 10 cm tolerance: sub-10 cm grazes occur legitimately at step-height ledge corners
   and from floating-point contact.
-* Browser test runs with software WebGL (SwiftShader); measured frame rates there (≈ 4–7 fps) say nothing about real GPUs.
+* Browser test runs with software WebGL (SwiftShader); measured frame rates there (≈ 2–5 fps depending on what the camera
+  sees) say nothing about real GPUs. The smoke test also covers the loadout overlay, READY, weapon swap (key 2) and the
+  server applying an online loadout choice.
+* `npx tsx tools/modes-check.ts [mode]` runs every mode bot-vs-bot to completion and prints how each ended.
 * Not tested: real mobile devices, physical gamepads, real network latency/packet loss, more than a few concurrent matches.

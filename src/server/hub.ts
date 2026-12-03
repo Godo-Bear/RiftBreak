@@ -1,4 +1,5 @@
 import { Lobby, lobbyCode } from '../shared/match/lobby';
+import { isModeId } from '../shared/modes';
 import { Matchmaker, type MatchPlan, type MatchmakerOptions } from '../shared/match/matchmaker';
 import { NEXUS_09 } from '../shared/map/nexus09';
 import { NavGrid } from '../shared/nav/navgrid';
@@ -75,7 +76,7 @@ export class Hub {
       }
       case 'queue':
         if (c.session || c.lobby) return c.send({ t: 'error', msg: 'Already busy' });
-        this.matchmaker.enqueue(c.id, c.name, Number(m.teamSize) || 2, this.time);
+        this.matchmaker.enqueue(c.id, c.name, Number(m.teamSize) || 2, this.time, isModeId(m.mode) ? m.mode : 'clash');
         c.send({ t: 'queueStatus', status: this.matchmaker.status(c.id, this.time) });
         return;
       case 'cancelQueue':
@@ -109,7 +110,7 @@ export class Hub {
         const l = c.lobby ? this.lobbies.get(c.lobby) : undefined;
         if (!l) return c.send({ t: 'error', msg: 'Not in a lobby' });
         let err: string | null = null;
-        if (m.t === 'lobbyConfig') err = l.configure(c.id, { teamSize: m.teamSize, botDifficulty: DIFFS.includes(m.botDifficulty as never) ? m.botDifficulty : undefined, fillBots: m.fillBots });
+        if (m.t === 'lobbyConfig') err = l.configure(c.id, { teamSize: m.teamSize, botDifficulty: DIFFS.includes(m.botDifficulty as never) ? m.botDifficulty : undefined, fillBots: m.fillBots, mode: isModeId(m.mode) ? m.mode : undefined });
         else if (m.t === 'lobbyRole') err = l.setRole(c.id, m.role === 0 || m.role === 1 ? m.role : 'spectator');
         else {
           const plan = l.start(c.id);
@@ -135,6 +136,12 @@ export class Hub {
         c.session.input(c.id, cmds);
         return;
       }
+      case 'loadout':
+        c.session?.setLoadout(c.id, m.code, m.cos);
+        return;
+      case 'ready':
+        c.session?.setReady(c.id, m.ready !== false);
+        return;
       case 'leaveMatch':
         // leaving mid-match hands the slot to a bot so the team is not left short
         c.session?.disconnect(c.id);

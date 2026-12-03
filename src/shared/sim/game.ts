@@ -1,8 +1,11 @@
-import { AMMO_STATION, PLAYER, POWERS, RIFLE, TICK_DT } from '../config';
+import { AMMO_STATION, PLAYER, POWERS, TICK_DT } from '../config';
+import { canFuse, DEFAULT_LOADOUT, drawTime, magSize, regenDelay, reloadTime, sanitizeLoadout, speedMul, weaponIn, WEAPONS, type Loadout, type WeaponSpec } from '../loadout';
 import type { MapDef } from '../map/types';
-import { clamp, dist3, norm3, raySphere, rayCylinderY, v3, viewDir, type Vec3 } from '../math';
+import { clamp, dist3, localToWorldMove, norm3, raySphere, rayCylinderY, v3, viewDir, type Vec3 } from '../math';
 import { NavGrid } from '../nav/navgrid';
+import { ARSENAL_LADDER, MODES, type ModeDef } from '../modes';
 import { Rng } from '../rng';
+import { decodeCosmetic, encodeCosmetic } from '../cosmetics';
 import { World } from '../world/world';
 import { stepMovement } from './movement';
 import { TeamClash, type TeamClashConfig } from './teamclash';
@@ -17,6 +20,8 @@ export interface AddPlayerOpts {
   controller: ControllerKind;
   personality?: Personality;
   difficulty?: Difficulty;
+  loadout?: Loadout;
+  cosmetic?: number;
 }
 
 const HISTORY = 32; // ticks of position history for lag compensation (~1s)
@@ -33,6 +38,8 @@ export class Game {
   private _nav: NavGrid | null = null;
   readonly rng: Rng;
   readonly mode: TeamClash;
+  /** Mode rule set (gravity, cooldown and win-condition modifiers). */
+  readonly rules: ModeDef;
   players: Player[] = [];
   projectiles: Projectile[] = [];
   fields: Field[] = [];
@@ -50,6 +57,7 @@ export class Game {
     if (nav) this._nav = nav;
     this.rng = new Rng(seed);
     this.mode = new TeamClash(cfg);
+    this.rules = MODES[cfg.mode] ?? MODES.clash;
     this.stationCd = map.ammoStations.map(() => 0);
   }
 
@@ -67,15 +75,17 @@ export class Game {
       humanName: o.controller === 'human' ? o.name : undefined,
       connected: true,
       personality: o.personality ?? 'assault', difficulty: o.difficulty ?? 'normal',
+      loadout: { ...(o.loadout ?? DEFAULT_LOADOUT) }, nextLoadout: { ...(o.loadout ?? DEFAULT_LOADOUT) }, ready: o.controller === 'bot', arsenal: 0, cosmetic: o.cosmetic ?? 0,
       pos: v3(), vel: v3(), ext: v3(), yaw: 0, pitch: 0,
       grounded: true, sprinting: false, aiming: false,
       health: PLAYER.maxHealth, alive: false, respawnTimer: 0, spawnProtect: 0,
       lastDamageTime: -99, lastAttacker: -1, recentAttackers: new Map(),
-      weapon: { ammo: RIFLE.magSize, reserve: RIFLE.reserveAmmo, reloadTimer: 0, fireTimer: 0, bloom: 0 },
-      powers: { voltCd: 0, gravityCd: 0, disruptedFor: 0 },
-      stats: { kills: 0, deaths: 0, assists: 0, damage: 0, shots: 0, hits: 0, voltUsed: 0, gravityUsed: 0, stormUsed: 0, score: 0 },
+      weapon: null as unknown as Player['weapon'], weapons: [newWeapon(), newWeapon()], slot: 0,
+      powers: { voltCd: 0, gravityCd: 0, disruptedFor: 0, cloakFor: 0 },
+      stats: { kills: 0, deaths: 0, assists: 0, damage: 0, shots: 0, hits: 0, voltUsed: 0, gravityUsed: 0, stormUsed: 0, dashUsed: 0, mendUsed: 0, mineUsed: 0, shroudUsed: 0, score: 0 },
       input: emptyInput(), prevInput: emptyInput(), lastProcessedSeq: 0,
     };
+    p.weapon = p.weapons[0];
     this.players.push(p);
     this.history.set(p.id, new Float32Array(HISTORY * 4));
     this.spawn(p);
@@ -103,6 +113,66 @@ export class Game {
     this.events.push({ t: 'takeover', id, by: kind });
   }
 
+  /**
+   * Choose a loadout. During the loadout phase it applies immediately (players are frozen at
+   * spawn); otherwise it takes effect at the next respawn.
+   */
+  setLoadout(id: number, l: Loadout) {
+    const p = this.get(id);
+    if (!p) return;
+    p.nextLoadout = sanitizeLoadout(l);
+    if (this.mode.phase === 'loadout' || this.mode.phase === 'warmup') this.equip(p);
+  }
+
+  /** Visual-only cosmetics (weapon skin, armour). */
+  setCosmetic(id: number, code: number) {
+    const p = this.get(id);
+    if (p) p.cosmetic = encodeCosmetic(decodeCosmetic(code).skin, decodeCosmetic(code).armor);
+  }
+
+  /** Mark a player ready during the loadout phase. */
+  setReady(id: number, ready = true) {
+    const p = this.get(id);
+    if (p) p.ready = ready;
+  }
+
+  /** Humans still choosing a loadout block the countdown; bots and disconnected slots never do. */
+  private allReady(): boolean {
+    for (const p of this.players) if (p.controller === 'human' && p.connected && !p.ready) return false;
+    return true;
+  }
+
+  private equip(p: Player) {
+    p.loadout = { ...p.nextLoadout };
+    if (this.rules.id === 'arsenal') {
+      // the ladder decides the gun; abilities and gear stay the player's choice
+      p.loadout.primary = ARSENAL_LADDER[Math.min(p.arsenal, ARSENAL_LADDER.length - 1)];
+      p.loadout.secondary = 'knife';
+    }
+    for (const slot of [0, 1]) {
+      const w = p.weapons[slot];
+      w.ammo = magSize(p.loadout, slot); w.reserve = WEAPONS[weaponIn(p.loadout, slot)].reserveAmmo;
+      w.reloadTimer = 0; w.bloom = 0; w.fireTimer = 0; w.latched = false; w.burstLeft = 0;
+    }
+    p.slot = 0;
+    p.weapon = p.weapons[0];
+  }
+
+  /** The weapon the player is holding right now. */
+  activeWeapon(p: Player): WeaponSpec { return WEAPONS[weaponIn(p.loadout, p.slot)]; }
+
+  /** Switching weapons cancels a reload and costs the new weapon's draw time. */
+  private selectSlot(p: Player, inp: InputCmd) {
+    const want = inp.slot === 1 ? 1 : 0;
+    if (want === p.slot) return;
+    p.weapon.reloadTimer = 0; p.weapon.burstLeft = 0;
+    p.slot = want;
+    p.weapon = p.weapons[want];
+    p.weapon.fireTimer = Math.max(p.weapon.fireTimer, drawTime(p.loadout, want));
+    p.weapon.latched = true; // a held trigger does not fire the freshly drawn weapon
+    this.events.push({ t: 'swap', id: p.id, slot: want });
+  }
+
   setInput(id: number, cmd: InputCmd) {
     const p = this.get(id);
     if (!p) return;
@@ -117,10 +187,16 @@ export class Game {
     this.tick++;
     this.time += dt;
 
+    if (this.mode.phase === 'loadout' && this.allReady()) this.mode.skipLoadout();
     const change = this.mode.update(dt);
+    if (change === 'ended' && this.rules.id === 'arsenal') {
+      // time ran out: the team whose best player got furthest up the ladder wins (eliminations break ties)
+      const best = [0, 1].map((t) => Math.max(0, ...this.players.filter((p) => p.team === t).map((p) => p.arsenal)));
+      if (best[0] !== best[1]) this.mode.winner = best[0] > best[1] ? 0 : 1;
+    }
     if (change) this.events.push({ t: 'match', phase: change });
     const live = this.mode.phase === 'live';
-    const frozen = this.mode.phase === 'warmup';
+    const frozen = this.mode.phase === 'warmup' || this.mode.phase === 'loadout';
 
     for (const p of this.players) {
       if (!p.alive) {
@@ -136,10 +212,10 @@ export class Game {
       if (this.mode.phase === 'ended') continue;
       if (frozen) { p.prevInput = inp; continue; }
 
-      stepMovement(p, inp, dt, this.world, true, p.ext);
+      stepMovement(p, inp, dt, this.world, true, p.ext, speedMul(p.loadout, p.slot), this.rules.gravityMul);
       const decay = Math.exp(-5 * dt);
       p.ext.x *= decay; p.ext.z *= decay;
-      if (p.sprinting && p.grounded && this.tick % 8 === 0) {
+      if (p.sprinting && p.grounded && this.tick % (p.loadout.gear === 'stride' ? 16 : 8) === 0) {
         this.events.push({ t: 'sound', kind: 'footstep', pos: v3(p.pos.x, p.pos.y, p.pos.z), src: p.id, team: p.team });
       }
       if (p.spawnProtect > 0) p.spawnProtect -= dt;
@@ -148,7 +224,7 @@ export class Game {
       this.updatePowers(p, inp, dt, live);
 
       // regeneration
-      if (this.time - p.lastDamageTime > PLAYER.regenDelay && p.health < PLAYER.maxHealth) {
+      if (this.time - p.lastDamageTime > regenDelay(p.loadout, PLAYER.regenDelay) && p.health < PLAYER.maxHealth) {
         p.health = Math.min(PLAYER.maxHealth, p.health + PLAYER.regenRate * dt);
       }
       // hazards and falling out of the world
@@ -170,39 +246,74 @@ export class Game {
 
   // ------------------------------------------------------------------ weapon
   private updateWeapon(p: Player, inp: InputCmd, dt: number, live: boolean) {
-    const w = p.weapon;
+    this.selectSlot(p, inp);
+    const w = p.weapon, W = this.activeWeapon(p), mag = magSize(p.loadout, p.slot);
+    // the holstered weapon's timers keep running (no reload while holstered: it was cancelled)
+    const other = p.weapons[1 - p.slot];
+    if (other.fireTimer > 0) other.fireTimer -= dt;
     if (w.fireTimer > 0) w.fireTimer -= dt;
-    w.bloom = Math.max(0, w.bloom - RIFLE.spreadRecovery * dt);
+    if (!inp.fire) w.latched = false;
+    w.bloom = Math.max(0, w.bloom - W.spreadRecovery * dt);
+    if (W.melee) { this.updateMelee(p, inp, live, W); return; }
     if (w.reloadTimer > 0) {
       w.reloadTimer -= dt;
       if (w.reloadTimer <= 0) {
-        const take = Math.min(RIFLE.magSize - w.ammo, w.reserve);
+        const take = Math.min(mag - w.ammo, w.reserve);
         w.ammo += take; w.reserve -= take; w.reloadTimer = 0;
       }
       return;
     }
-    const wantsReload = (inp.reload && !p.prevInput.reload) || (inp.fire && w.ammo === 0);
-    if (wantsReload && w.ammo < RIFLE.magSize && w.reserve > 0) {
-      w.reloadTimer = RIFLE.reloadTime;
+    const wantsReload = (inp.reload && !p.prevInput.reload) || (inp.fire && w.ammo === 0 && w.burstLeft === 0);
+    if (wantsReload && w.ammo < mag && w.reserve > 0) {
+      w.reloadTimer = reloadTime(p.loadout, p.slot);
+      w.burstLeft = 0;
       this.events.push({ t: 'reload', id: p.id });
       return;
     }
-    if (!inp.fire || p.sprinting || w.ammo <= 0 || w.fireTimer > 0) return;
-    // fire
-    w.fireTimer += RIFLE.fireInterval;
+    if (w.fireTimer > 0 || w.ammo <= 0 || p.sprinting) { if (w.ammo <= 0) w.burstLeft = 0; return; }
+    if (w.burstLeft > 0) {
+      // remaining rounds of a burst fire automatically
+      w.burstLeft--;
+    } else {
+      if (!inp.fire) return;
+      // semi-automatic / burst weapons need a fresh trigger press (a press during the
+      // cooldown is kept and fires as soon as the weapon is ready)
+      if (W.semiAuto && w.latched) return;
+      w.latched = true;
+      w.burstLeft = W.burst - 1;
+    }
+    w.fireTimer += w.burstLeft > 0 ? W.burstGap : W.fireInterval;
     if (w.fireTimer < 0) w.fireTimer = 0;
     w.ammo--;
-    p.stats.shots++;
+    this.breakCloak(p);
     p.spawnProtect = 0;
     const speed = Math.hypot(p.vel.x, p.vel.z);
-    let spread = (inp.aim ? RIFLE.spreadAim : RIFLE.spreadHip) + w.bloom;
-    if (speed > 1) spread += RIFLE.spreadMove * Math.min(1, speed / PLAYER.walkSpeed) * (inp.aim ? 0.5 : 1);
-    if (!p.grounded) spread += RIFLE.spreadAir;
-    w.bloom = Math.min(RIFLE.spreadMax, w.bloom + RIFLE.spreadPerShot);
-    const dir = viewDir(v3(), p.yaw, p.pitch);
-    this.applySpread(dir, spread * (Math.PI / 180));
+    let spread = (inp.aim ? W.spreadAim : W.spreadHip) + w.bloom;
+    if (speed > 1) spread += W.spreadMove * Math.min(1, speed / PLAYER.walkSpeed) * (inp.aim ? 0.5 : 1);
+    if (!p.grounded) spread += W.spreadAir;
+    w.bloom = Math.min(W.spreadMax, w.bloom + W.spreadPerShot);
     const eye = v3(p.pos.x, p.pos.y + PLAYER.eyeHeight, p.pos.z);
-    this.hitscan(p, eye, dir, inp.viewTick, live);
+    // pellets share one lag-compensation rewind and are validated independently
+    for (let i = 0; i < W.pellets; i++) {
+      const dir = viewDir(v3(), p.yaw, p.pitch);
+      this.applySpread(dir, spread * (Math.PI / 180));
+      p.stats.shots++;
+      this.hitscan(p, eye, dir, inp.viewTick, live, W);
+    }
+    this.events.push({ t: 'sound', kind: 'gunshot', pos: eye, src: p.id, team: p.team });
+  }
+
+  /** Knife: hold to keep slashing. Short range, slightly forgiving hit volume, no ammo. */
+  private updateMelee(p: Player, inp: InputCmd, live: boolean, W: WeaponSpec) {
+    const w = p.weapon;
+    if (!inp.fire || w.fireTimer > 0 || p.sprinting) return;
+    w.fireTimer += W.fireInterval;
+    if (w.fireTimer < 0) w.fireTimer = 0;
+    this.breakCloak(p);
+    p.spawnProtect = 0;
+    p.stats.shots++;
+    const eye = v3(p.pos.x, p.pos.y + PLAYER.eyeHeight, p.pos.z);
+    this.hitscan(p, eye, viewDir(v3(), p.yaw, p.pitch), inp.viewTick, live, W, 0.3);
   }
 
   private applySpread(dir: Vec3, spreadRad: number) {
@@ -221,8 +332,8 @@ export class Game {
   }
 
   /** Server-side hit validation for an instant shot. */
-  private hitscan(p: Player, eye: Vec3, dir: Vec3, viewTick: number | undefined, live: boolean) {
-    const wallDist = this.world.raycast(eye, dir, RIFLE.range);
+  private hitscan(p: Player, eye: Vec3, dir: Vec3, viewTick: number | undefined, live: boolean, W: WeaponSpec, pad = 0) {
+    const wallDist = this.world.raycast(eye, dir, W.range);
     let best = wallDist, target: Player | null = null, head = false;
     const rewind = p.controller === 'human' && viewTick !== undefined
       ? clamp(this.tick - viewTick, 0, MAX_REWIND) : 0;
@@ -230,25 +341,24 @@ export class Game {
     for (const o of this.players) {
       if (o === p || !o.alive || o.team === p.team) continue;
       const op = rewind > 0 ? this.historyPos(o.id, this.tick - rewind, tmp) ?? o.pos : o.pos;
-      const th = raySphere(eye, dir, op.x, op.y + PLAYER.headY, op.z, PLAYER.headRadius, best);
+      const th = raySphere(eye, dir, op.x, op.y + PLAYER.headY, op.z, PLAYER.headRadius + pad, best);
       if (th >= 0 && th < best) { best = th; target = o; head = true; }
-      const tb = rayCylinderY(eye, dir, op.x, op.z, op.y, op.y + PLAYER.bodyTop, PLAYER.bodyRadius, best);
+      const tb = rayCylinderY(eye, dir, op.x, op.z, op.y, op.y + PLAYER.bodyTop, PLAYER.bodyRadius + pad, best);
       if (tb >= 0 && tb < best) { best = tb; target = o; head = false; }
     }
     const end = v3(eye.x + dir.x * best, eye.y + dir.y * best, eye.z + dir.z * best);
     this.events.push({ t: 'shot', id: p.id, from: eye, to: end, hit: target ? target.id : -1 });
-    this.events.push({ t: 'sound', kind: 'gunshot', pos: eye, src: p.id, team: p.team });
     if (target && live) {
       // defensive: the hit must be in front of the first wall
       if (best > wallDist + 1e-3) { this.diag.shotsThroughWalls++; return; }
-      let dmg = RIFLE.damage;
-      if (best > RIFLE.falloffStart) {
-        const t = clamp((best - RIFLE.falloffStart) / (RIFLE.falloffEnd - RIFLE.falloffStart), 0, 1);
-        dmg *= 1 - (1 - RIFLE.falloffMin) * t;
+      let dmg = W.damage;
+      if (best > W.falloffStart) {
+        const t = clamp((best - W.falloffStart) / (W.falloffEnd - W.falloffStart), 0, 1);
+        dmg *= 1 - (1 - W.falloffMin) * t;
       }
-      if (head) dmg *= RIFLE.headMultiplier;
+      if (head) dmg *= W.headMultiplier;
       p.stats.hits++;
-      this.damage(target, dmg, p.id, head, 'rifle');
+      this.damage(target, dmg, p.id, head, W.id);
     }
   }
 
@@ -258,24 +368,67 @@ export class Game {
     if (pw.voltCd > 0) pw.voltCd = Math.max(0, pw.voltCd - dt);
     if (pw.gravityCd > 0) pw.gravityCd = Math.max(0, pw.gravityCd - dt);
     if (pw.disruptedFor > 0) pw.disruptedFor = Math.max(0, pw.disruptedFor - dt);
+    if (pw.cloakFor > 0) pw.cloakFor = Math.max(0, pw.cloakFor - dt);
     if (!live || pw.disruptedFor > 0) return;
     const voltPress = inp.volt && !p.prevInput.volt;
     const gravPress = inp.gravity && !p.prevInput.gravity;
     const fusePress = (inp.fuse && !p.prevInput.fuse) || (voltPress && gravPress);
-    if (fusePress) {
+    const L = p.loadout;
+    if (fusePress && canFuse(L)) {
       if (pw.voltCd <= 0 && pw.gravityCd <= 0) {
         this.cast(p, 'storm');
-        pw.voltCd = POWERS.stormWell.cooldown; pw.gravityCd = POWERS.stormWell.cooldown;
+        pw.voltCd = POWERS.stormWell.cooldown * this.rules.cooldownMul; pw.gravityCd = POWERS.stormWell.cooldown * this.rules.cooldownMul;
         p.stats.stormUsed++;
       }
       return;
     }
-    if (voltPress && pw.voltCd <= 0) { this.cast(p, 'volt'); pw.voltCd = POWERS.volt.cooldown; p.stats.voltUsed++; }
-    if (gravPress && pw.gravityCd <= 0) { this.cast(p, 'gravity'); pw.gravityCd = POWERS.gravity.cooldown; p.stats.gravityUsed++; }
+    if (voltPress && pw.voltCd <= 0) {
+      if (L.q === 'volt') { this.cast(p, 'volt'); pw.voltCd = POWERS.volt.cooldown * this.rules.cooldownMul; p.stats.voltUsed++; }
+      else if (L.q === 'dash') { this.dash(p); pw.voltCd = POWERS.dash.cooldown * this.rules.cooldownMul; p.stats.dashUsed++; }
+      else { this.cast(p, 'mine'); pw.voltCd = POWERS.mine.cooldown * this.rules.cooldownMul; p.stats.mineUsed++; }
+    }
+    if (gravPress && pw.gravityCd <= 0) {
+      if (L.e === 'gravity') { this.cast(p, 'gravity'); pw.gravityCd = POWERS.gravity.cooldown * this.rules.cooldownMul; p.stats.gravityUsed++; }
+      else if (L.e === 'mend') { this.mend(p); pw.gravityCd = POWERS.mend.cooldown * this.rules.cooldownMul; p.stats.mendUsed++; }
+      else {
+        pw.cloakFor = POWERS.shroud.duration; pw.gravityCd = POWERS.shroud.cooldown * this.rules.cooldownMul; p.stats.shroudUsed++;
+        this.events.push({ t: 'ability', id: p.id, kind: 'shroud', pos: v3(p.pos.x, p.pos.y, p.pos.z) });
+      }
+    }
+  }
+
+  /** PHASE DASH: burst along the movement input (forward if standing still). */
+  private dash(p: Player) {
+    const inp = p.input;
+    let mx = inp.moveX, mz = inp.moveZ;
+    if (Math.hypot(mx, mz) < 0.2) { mx = 0; mz = 1; }
+    const l = Math.hypot(mx, mz); mx /= l; mz /= l;
+    const w = localToWorldMove(p.yaw, mx, mz, { x: 0, z: 0 });
+    p.ext.x = w.x * POWERS.dash.impulse; p.ext.z = w.z * POWERS.dash.impulse;
+    p.spawnProtect = 0;
+    this.events.push({ t: 'ability', id: p.id, kind: 'dash', pos: v3(p.pos.x, p.pos.y, p.pos.z) });
+  }
+
+  /** Attacking reveals a shrouded player. */
+  private breakCloak(p: Player) { p.powers.cloakFor = 0; }
+
+  /** Is this player hidden by SHROUD from an observer `dist` metres away? */
+  concealed(p: Player, dist: number): boolean { return p.powers.cloakFor > 0 && dist > POWERS.shroud.range; }
+
+  /** MEND: instant heal for the caster and teammates within range (line of sight not required). */
+  private mend(p: Player) {
+    const M = POWERS.mend;
+    for (const o of this.players) {
+      if (!o.alive || o.team !== p.team) continue;
+      if (o !== p && dist3(o.pos, p.pos) > M.radius) continue;
+      o.health = Math.min(PLAYER.maxHealth, o.health + M.heal);
+    }
+    this.events.push({ t: 'ability', id: p.id, kind: 'mend', pos: v3(p.pos.x, p.pos.y, p.pos.z) });
   }
 
   private cast(p: Player, kind: ProjectileKind) {
-    const def = kind === 'volt' ? POWERS.volt : kind === 'gravity' ? POWERS.gravity : POWERS.stormWell;
+    const def = kind === 'volt' ? POWERS.volt : kind === 'gravity' ? POWERS.gravity : kind === 'mine' ? POWERS.mine : POWERS.stormWell;
+    this.breakCloak(p);
     const dir = viewDir(v3(), p.yaw, p.pitch);
     const eye = v3(p.pos.x, p.pos.y + PLAYER.eyeHeight - 0.15, p.pos.z);
     // spawn slightly in front, but never inside a wall
@@ -295,7 +448,9 @@ export class Game {
       const speed = Math.hypot(pr.vel.x, pr.vel.y, pr.vel.z);
       const stepLen = speed * dt;
       norm3(dir, pr.vel);
-      const radius = pr.kind === 'volt' ? POWERS.volt.radius : pr.kind === 'gravity' ? POWERS.gravity.radius : POWERS.stormWell.radius;
+      const radius = pr.kind === 'volt' ? POWERS.volt.radius : pr.kind === 'gravity' ? POWERS.gravity.radius : pr.kind === 'mine' ? POWERS.mine.radius : POWERS.stormWell.radius;
+      // mines arc: thrown projectiles fall
+      if (pr.kind === 'mine') pr.vel.y -= PLAYER.gravity * dt;
       const wall = this.world.raycast(pr.pos, dir, stepLen);
       // direct hit on an enemy (closest approach along the segment)
       let hitP: Player | null = null, hitT = wall;
@@ -319,6 +474,7 @@ export class Game {
   private detonate(pr: Projectile, direct: Player | null) {
     const live = this.mode.live;
     const pos = v3(pr.pos.x, pr.pos.y, pr.pos.z);
+    if (pr.kind === 'mine') { this.placeMine(pr, pos); return; }
     this.events.push({ t: 'burst', kind: pr.kind, pos, owner: pr.owner });
     this.events.push({ t: 'sound', kind: 'explosion', pos, src: pr.owner, team: pr.team });
     if (!live) return;
@@ -343,10 +499,40 @@ export class Game {
     }
   }
 
+  /** The thrown mine settles on the ground below where it stopped. */
+  private placeMine(pr: Projectile, pos: Vec3) {
+    const M = POWERS.mine;
+    const g = this.world.groundHeight(pos.x, pos.z, 0.1, pos.y + 0.3);
+    if (Number.isFinite(g) && g > pos.y - 6) pos.y = g + 0.05;
+    const mine: Field = { id: this.nextId++, kind: 'mine', owner: pr.owner, team: pr.team, pos, radius: M.trigger, life: M.lifetime, maxLife: M.lifetime, chainTimer: M.armTime };
+    // keep at most maxPerPlayer mines per owner (oldest removed)
+    const mine0 = this.fields.filter((f) => f.kind === 'mine' && f.owner === pr.owner);
+    if (mine0.length >= M.maxPerPlayer) this.fields = this.fields.filter((f) => f !== mine0[0]);
+    this.fields.push(mine);
+  }
+
+  private updateMine(f: Field, dt: number): boolean {
+    const M = POWERS.mine;
+    if (f.chainTimer > 0) { f.chainTimer -= dt; return f.life > 0; } // arming
+    if (!this.mode.live) return f.life > 0;
+    const trig = v3(f.pos.x, f.pos.y + 0.3, f.pos.z);
+    if (this.enemiesInRadius(trig, M.trigger + 1, f.team).some((o) => Math.hypot(o.pos.x - f.pos.x, o.pos.z - f.pos.z) < M.trigger && Math.abs(o.pos.y - f.pos.y) < 1.6)) {
+      this.events.push({ t: 'burst', kind: 'mine', pos: trig, owner: f.owner });
+      this.events.push({ t: 'sound', kind: 'explosion', pos: trig, src: f.owner, team: f.team });
+      for (const o of this.enemiesInRadius(trig, M.blastRadius, f.team)) {
+        const d = dist3(trig, this.center(o));
+        this.damage(o, M.damage - (M.damage - M.minDamage) * Math.min(1, d / M.blastRadius), f.owner, false, 'mine');
+      }
+      return false;
+    }
+    return f.life > 0;
+  }
+
   private updateFields(dt: number) {
     const keep: Field[] = [];
     for (const f of this.fields) {
       f.life -= dt;
+      if (f.kind === 'mine') { if (this.updateMine(f, dt)) keep.push(f); continue; }
       const strength = f.kind === 'gravity' ? POWERS.gravity.pullStrength : POWERS.stormWell.pullStrength;
       const inside = this.enemiesInRadius(f.pos, f.radius, f.team);
       for (const o of inside) {
@@ -437,6 +623,21 @@ export class Game {
       if (this.mode.onElimination(killer.team, victim.team)) this.events.push({ t: 'match', phase: 'ended' });
     }
     this.events.push({ t: 'kill', killer: killer ? killer.id : -1, victim: victim.id, src, assist });
+    if (killer && killer.team !== victim.team && this.rules.id === 'arsenal' && this.mode.phase === 'live') this.arsenalAdvance(killer);
+  }
+
+  /** Arsenal Run: next gun on every kill; a kill at the final (knife) stage wins the match. */
+  private arsenalAdvance(p: Player) {
+    if (p.arsenal >= ARSENAL_LADDER.length - 1) {
+      p.arsenal = ARSENAL_LADDER.length;
+      this.mode.end(p.team, 'arsenal');
+      this.events.push({ t: 'arsenal', id: p.id, level: p.arsenal });
+      this.events.push({ t: 'match', phase: 'ended' });
+      return;
+    }
+    p.arsenal++;
+    this.events.push({ t: 'arsenal', id: p.id, level: p.arsenal });
+    if (p.alive) { this.equip(p); this.events.push({ t: 'swap', id: p.id, slot: 0 }); }
   }
 
   spawn(p: Player) {
@@ -463,17 +664,21 @@ export class Game {
     p.spawnProtect = PLAYER.spawnProtection;
     p.lastDamageTime = -99;
     p.lastAttacker = -1;
-    p.weapon.ammo = RIFLE.magSize; p.weapon.reserve = RIFLE.reserveAmmo; p.weapon.reloadTimer = 0; p.weapon.bloom = 0;
-    p.powers.disruptedFor = 0;
+    this.equip(p);
+    p.powers.disruptedFor = 0; p.powers.cloakFor = 0;
     this.events.push({ t: 'spawn', id: p.id });
   }
 
   private useAmmoStation(p: Player) {
-    if (p.weapon.reserve >= RIFLE.reserveAmmo) return;
+    const full = [0, 1].every((s) => p.weapons[s].reserve >= WEAPONS[weaponIn(p.loadout, s)].reserveAmmo);
+    if (full) return;
     this.map.ammoStations.forEach((s, i) => {
       if (this.stationCd[i] > 0) return;
       if (Math.hypot(p.pos.x - s.x, p.pos.z - s.z) > AMMO_STATION.radius || Math.abs(p.pos.y - s.y) > 1.5) return;
-      p.weapon.reserve = Math.min(RIFLE.reserveAmmo, p.weapon.reserve + AMMO_STATION.refill);
+      for (const slot of [0, 1]) {
+        const W = WEAPONS[weaponIn(p.loadout, slot)], w = p.weapons[slot];
+        w.reserve = Math.min(W.reserveAmmo, w.reserve + Math.ceil(W.reserveAmmo * AMMO_STATION.refillFrac));
+      }
       this.stationCd[i] = AMMO_STATION.cooldown;
       this.events.push({ t: 'ammo', id: p.id });
     });
@@ -515,4 +720,8 @@ function segCapsuleT(o: Vec3, d: Vec3, maxT: number, feet: Vec3, r: number): num
     if (dx * dx + dy * dy + dz * dz <= r * r) return t;
   }
   return -1;
+}
+
+function newWeapon(): Player['weapon'] {
+  return { ammo: 0, reserve: 0, reloadTimer: 0, fireTimer: 0, bloom: 0, latched: false, burstLeft: 0 };
 }

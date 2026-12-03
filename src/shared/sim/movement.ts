@@ -17,7 +17,7 @@ const wish = { x: 0, z: 0 };
  * Shared character movement. Deterministic for a given input so the client can
  * predict its own movement with the exact code the server runs.
  */
-export function stepMovement(body: MoveBody, input: InputCmd, dt: number, world: World, canSprint = true, ext?: Vec3): void {
+export function stepMovement(body: MoveBody, input: InputCmd, dt: number, world: World, canSprint = true, ext?: Vec3, speedMul = 1, gravityMul = 1): void {
   let mx = input.moveX, mz = input.moveZ;
   const ml = Math.hypot(mx, mz);
   if (ml > 1) { mx /= ml; mz /= ml; }
@@ -25,7 +25,7 @@ export function stepMovement(body: MoveBody, input: InputCmd, dt: number, world:
   // Sprint only when moving mostly forward and not aiming/firing.
   body.sprinting = canSprint && input.sprint && mz > 0.5 && !input.aim && !input.fire;
   body.aiming = input.aim;
-  const speed = body.aiming ? PLAYER.aimSpeed : body.sprinting ? PLAYER.sprintSpeed : PLAYER.walkSpeed;
+  const speed = (body.aiming ? PLAYER.aimSpeed : body.sprinting ? PLAYER.sprintSpeed : PLAYER.walkSpeed) * speedMul;
 
   localToWorldMove(input.yaw, mx, mz, wish);
   const tx = wish.x * speed, tz = wish.z * speed;
@@ -50,14 +50,14 @@ export function stepMovement(body: MoveBody, input: InputCmd, dt: number, world:
     body.grounded = false;
   }
 
-  integrate(body, dt, world, ext);
+  integrate(body, dt, world, ext, gravityMul);
 }
 
 /** Apply velocity with collision. Also used for externally pushed bodies (gravity pulls). */
-export function integrate(body: MoveBody, dt: number, world: World, ext?: Vec3): void {
+export function integrate(body: MoveBody, dt: number, world: World, ext?: Vec3, gravityMul = 1): void {
   const r = PLAYER.radius;
   const wasGrounded = body.grounded;
-  body.vel.y -= PLAYER.gravity * dt;
+  body.vel.y -= PLAYER.gravity * gravityMul * dt;
   if (body.vel.y < -40) body.vel.y = -40;
 
   // horizontal, sub-stepped so fast pulls never tunnel through thin walls

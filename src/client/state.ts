@@ -1,6 +1,7 @@
 import type { MatchInfo, MatchResult, RosterEntry } from '../shared/net/protocol';
 import type { GameEvent, InputCmd, MatchPhase } from '../shared/sim/types';
 import { v3, type Vec3 } from '../shared/math';
+import { DEFAULT_LOADOUT, type Loadout } from '../shared/loadout';
 
 /** Everything the renderer / HUD needs to draw one player. */
 export interface ViewPlayer {
@@ -12,16 +13,20 @@ export interface ViewPlayer {
   ammo: number; reserve: number; reloadTimer: number;
   voltCd: number; gravityCd: number; disrupted: number; respawnTimer: number;
   kills: number; deaths: number; assists: number; score: number; damage: number;
+  loadout: Loadout; nextLoadout: Loadout; slot: number; ready: boolean; cloaked: boolean;
+  /** Visual cosmetics code (shared/cosmetics) and Arsenal Run stage. */
+  cosmetic: number; arsenal: number;
 }
 
-export interface ViewProjectile { id: number; kind: 'volt' | 'gravity' | 'storm'; team: number; pos: Vec3; vel: Vec3 }
-export interface ViewField { id: number; kind: 'gravity' | 'storm'; team: number; pos: Vec3; radius: number; life: number; maxLife: number }
+export interface ViewProjectile { id: number; kind: 'volt' | 'gravity' | 'storm' | 'mine'; team: number; pos: Vec3; vel: Vec3 }
+export interface ViewField { id: number; kind: 'gravity' | 'storm' | 'mine'; team: number; pos: Vec3; radius: number; life: number; maxLife: number }
 
 export interface ClientMatchState {
   info: MatchInfo;
   phase: MatchPhase;
   timeLeft: number;
   warmupLeft: number;
+  loadoutLeft: number;
   scores: [number, number];
   players: Map<number, ViewPlayer>;
   projectiles: ViewProjectile[];
@@ -40,6 +45,7 @@ export function newViewPlayer(r: RosterEntry): ViewPlayer {
     pos: v3(), vel: v3(), yaw: 0, pitch: 0, health: 100, alive: true, grounded: true, sprinting: false, aiming: false, firing: false, spawnProtect: false,
     ammo: 30, reserve: 180, reloadTimer: 0, voltCd: 0, gravityCd: 0, disrupted: 0, respawnTimer: 0,
     kills: 0, deaths: 0, assists: 0, score: 0, damage: 0,
+    loadout: { ...DEFAULT_LOADOUT }, nextLoadout: { ...DEFAULT_LOADOUT }, slot: 0, ready: false, cloaked: false, cosmetic: 0, arsenal: 0,
   };
 }
 
@@ -53,4 +59,7 @@ export interface MatchDriver {
   renderPos(id: number, out: Vec3): Vec3;
   leave(): void;
   readonly online: boolean;
+  /** Choose your loadout (applies now during the loadout phase, otherwise at next respawn). */
+  setLoadout(l: Loadout, cosmetic?: number): void;
+  setReady(ready: boolean): void;
 }
