@@ -1,0 +1,292 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { World } from '../../shared/world/world';
+import { PLAYER, RIFLE } from '../../shared/config';
+import type { MapDef } from '../../shared/map/types';
+import { v3, type Vec3 } from '../../shared/math';
+import type { MatchDriver, ViewPlayer } from '../state';
+import { Effects } from './effects';
+import { buildMap, type MapVisual } from './mapBuilder';
+import { animateOperator, buildOperator, buildViewModel, type CharacterRig, type ViewModel } from './models';
+import { glowTexture } from './textures';
+
+export type Quality = 'low' | 'medium' | 'high';
+
+interface Avatar { rig: CharacterRig; last: Vec3; speed: number }
+
+export class SceneView {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera: THREE.PerspectiveCamera;
+  private viewScene = new THREE.Scene();
+  private viewCam: THREE.PerspectiveCamera;
+  private composer: EffectComposer | null = null;
+  private mapVis: MapVisual;
+  readonly effects: Effects;
+  private avatars = new Map<number, Avatar>();
+  private vm: ViewModel | null = null;
+  private vmTeam = -1;
+  private glow: THREE.Texture;
+  private t = 0;
+  fov = 78;
+  // viewmodel animation state
+  private recoil = 0;
+  private kick = 0;
+  private bobPhase = 0;
+  private swayX = 0; private swayY = 0;
+  private lastYaw = 0; private lastPitch = 0;
+  private adsK = 0;
+  private flashT = 0;
+  private sprintK = 0;
+  spectateTarget = -1;
+  private deathCamT = 0;
+  /** Collision world, used to keep third-person / death cameras out of walls. */
+  private world: World;
+
+  constructor(canvas: HTMLCanvasElement, readonly map: MapDef, readonly quality: Quality) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality !== 'low', powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, quality === 'high' ? 2 : quality === 'medium' ? 1.5 : 1));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.shadowMap.enabled = quality === 'high';
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.camera = new THREE.PerspectiveCamera(this.fov, 1, 0.05, 260);
+    this.viewCam = new THREE.PerspectiveCamera(58, 1, 0.01, 10);
+    this.glow = glowTexture();
+
+    this.scene.background = new THREE.Color(0x070b11);
+    this.scene.fog = new THREE.FogExp2(0x070b11, quality === 'low' ? 0.012 : 0.009);
+    // Image-based lighting: without an environment, metallic panels only respond to the few point
+    // lights and read as pure black. A prefiltered neutral room gives every surface soft fill light.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    this.scene.environment = env;
+    this.scene.environmentIntensity = 0.3;
+    this.scene.add(new THREE.HemisphereLight(0x9cc4ff, 0x2a2420, 0.6));
+    this.scene.add(new THREE.AmbientLight(0x404a58, 0.4));
+    const sun = new THREE.DirectionalLight(0xdfe9ff, 1.1);
+    sun.position.set(20, 40, 12);
+    if (quality === 'high') {
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(2048, 2048);
+      const c = sun.shadow.camera as THREE.OrthographicCamera;
+      c.left = -50; c.right = 50; c.top = 50; c.bottom = -50; c.near = 1; c.far = 100;
+      sun.shadow.bias = -0.0005;
+    }
+    this.scene.add(sun);
+    this.world = new World(map);
+    this.mapVis = buildMap(map, quality);
+    this.scene.add(this.mapVis.root);
+    this.effects = new Effects(this.glow, quality);
+    this.scene.add(this.effects.root);
+
+    // viewmodel lighting (rendered in its own pass so it never clips into walls)
+    this.viewScene.add(new THREE.HemisphereLight(0xbfd8ff, 0x202020, 1.4));
+    const key = new THREE.DirectionalLight(0xffffff, 1.4); key.position.set(1, 2, 1); this.viewScene.add(key);
+    this.viewScene.add(this.viewCam);
+
+    if (quality !== 'low') {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(512, 512), quality === 'high' ? 0.7 : 0.55, 0.5, 0.82));
+      this.composer.addPass(new OutputPass());
+    }
+    this.resize();
+    addEventListener('resize', () => this.resize());
+  }
+
+  resize() {
+    const w = innerWidth, h = innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.composer?.setSize(w, h);
+    this.camera.aspect = this.viewCam.aspect = w / h;
+    this.camera.updateProjectionMatrix(); this.viewCam.updateProjectionMatrix();
+  }
+
+  private avatar(p: ViewPlayer): Avatar {
+    let a = this.avatars.get(p.id);
+    if (!a) {
+      a = { rig: buildOperator(p.team), last: v3(p.pos.x, p.pos.y, p.pos.z), speed: 0 };
+      this.scene.add(a.rig.root);
+      this.avatars.set(p.id, a);
+    }
+    return a;
+  }
+
+  private ensureViewModel(team: number) {
+    if (this.vm && this.vmTeam === team) return;
+    if (this.vm) this.viewCam.remove(this.vm.root);
+    this.vm = buildViewModel(team, this.glow, this.quality === 'high');
+    this.vmTeam = team;
+    this.viewCam.add(this.vm.root);
+  }
+
+  /** Menu backdrop: slow cinematic orbit around the reactor. */
+  renderMenu(dt: number) {
+    this.t += dt;
+    const a = this.t * 0.06;
+    this.camera.position.set(Math.sin(a) * 26, 9 + Math.sin(this.t * 0.2) * 1.5, Math.cos(a) * 26);
+    this.camera.lookAt(0, 1, 0);
+    this.camera.fov = 60; this.camera.updateProjectionMatrix();
+    this.mapVis.update(this.t, []);
+    for (const av of this.avatars.values()) av.rig.root.visible = false;
+    this.draw(false);
+  }
+
+  renderMatch(dt: number, d: MatchDriver, look: { yaw: number; pitch: number }) {
+    this.t += dt;
+    const st = d.state;
+    const tmp = v3();
+    const me = d.localId >= 0 ? st.players.get(d.localId) : undefined;
+
+    // characters
+    for (const p of st.players.values()) {
+      const av = this.avatar(p);
+      d.renderPos(p.id, tmp);
+      const moved = Math.hypot(tmp.x - av.last.x, tmp.z - av.last.z);
+      av.speed = av.speed * 0.8 + (dt > 0 ? Math.min(12, moved / dt) : 0) * 0.2;
+      av.last.x = tmp.x; av.last.y = tmp.y; av.last.z = tmp.z;
+      const firstPerson = p.id === d.localId && p.alive;
+      const spectated = p.id === this.spectateTarget && p.alive;
+      av.rig.root.visible = !firstPerson && !spectated && (p.alive || p.respawnTimer > 1.5);
+      av.rig.root.position.set(tmp.x, tmp.y, tmp.z);
+      av.rig.root.rotation.y = p.yaw;
+      animateOperator(av.rig, dt, av.speed, p.pitch, p.sprinting, p.grounded, p.alive);
+    }
+    for (const [id, av] of this.avatars) if (!st.players.has(id)) { this.scene.remove(av.rig.root); this.avatars.delete(id); }
+
+    // effects from events
+    for (const e of st.events) {
+      if (e.t === 'shot') {
+        const shooter = st.players.get(e.id);
+        if (e.id === d.localId) { this.recoil = Math.min(1, this.recoil + 0.35); this.flashT = 0.05; }
+        this.effects.tracer(e.from, e.to, shooter?.team ?? 0, e.hit >= 0);
+      } else if (e.t === 'burst') this.effects.burst(e.kind, e.pos);
+      else if (e.t === 'chain') this.effects.chain(e.pts);
+    }
+    this.effects.syncProjectiles(st.projectiles, this.t);
+    this.effects.syncFields(st.fields, this.t);
+    this.effects.update(dt);
+    this.mapVis.update(this.t, st.stations);
+
+    // camera
+    let fpv = false;
+    if (me && me.alive) {
+      d.renderPos(me.id, tmp);
+      this.camera.position.set(tmp.x, tmp.y + PLAYER.eyeHeight, tmp.z);
+      this.camera.rotation.set(look.pitch, look.yaw, 0, 'YXZ');
+      fpv = true;
+      this.deathCamT = 0;
+      this.updateViewModel(dt, me, look);
+    } else if (me && !me.alive) {
+      // death cam: rise and look down at where we fell
+      this.deathCamT = Math.min(1, this.deathCamT + dt * 0.8);
+      d.renderPos(me.id, tmp);
+      const a = look.yaw + this.deathCamT * 0.6;
+      this.placeOrbitCam(tmp.x, tmp.y + 1.6, tmp.z, Math.sin(a) * 4 * this.deathCamT, 3 * this.deathCamT, Math.cos(a) * 4 * this.deathCamT);
+      this.camera.lookAt(tmp.x, tmp.y + 0.5, tmp.z);
+    } else {
+      // spectator: follow a player (first-person over the shoulder) or overview
+      const target = st.players.get(this.spectateTarget);
+      if (target && target.alive) {
+        d.renderPos(target.id, tmp);
+        const back = 3.2;
+        const yaw = target.yaw;
+        this.placeOrbitCam(tmp.x, tmp.y + 1.7, tmp.z, Math.sin(yaw) * back, 0.6, Math.cos(yaw) * back);
+        this.camera.lookAt(tmp.x - Math.sin(yaw) * 6, tmp.y + 1.3 + Math.sin(target.pitch) * 4, tmp.z - Math.cos(yaw) * 6);
+        const av = this.avatars.get(target.id); if (av) av.rig.root.visible = true;
+      } else {
+        const a = this.t * 0.05;
+        this.camera.position.set(Math.sin(a) * 30, 22, Math.cos(a) * 30);
+        this.camera.lookAt(0, 0, 0);
+      }
+    }
+    const targetFov = this.fov - this.adsK * 22;
+    if (Math.abs(this.camera.fov - targetFov) > 0.01) { this.camera.fov = targetFov; this.camera.updateProjectionMatrix(); }
+    this.draw(fpv);
+  }
+
+  private updateViewModel(dt: number, me: ViewPlayer, look: { yaw: number; pitch: number }) {
+    this.ensureViewModel(me.team);
+    const vm = this.vm!;
+    const speed = Math.hypot(me.vel.x, me.vel.z);
+    this.adsK += ((me.aiming && me.reloadTimer <= 0 ? 1 : 0) - this.adsK) * Math.min(1, dt * 12);
+    this.sprintK += ((me.sprinting ? 1 : 0) - this.sprintK) * Math.min(1, dt * 8);
+    this.bobPhase += dt * (me.grounded ? speed * 1.6 : 0);
+    const bob = Math.min(1, speed / 6) * (1 - this.adsK * 0.8);
+    // sway follows look delta
+    const dy = (look.yaw - this.lastYaw), dp = look.pitch - this.lastPitch;
+    this.lastYaw = look.yaw; this.lastPitch = look.pitch;
+    this.swayX += (Math.max(-0.06, Math.min(0.06, dy * 0.6)) - this.swayX) * Math.min(1, dt * 10);
+    this.swayY += (Math.max(-0.06, Math.min(0.06, dp * 0.6)) - this.swayY) * Math.min(1, dt * 10);
+    this.recoil = Math.max(0, this.recoil - dt * 6);
+    this.kick += (this.recoil - this.kick) * Math.min(1, dt * 30);
+    // reload choreography: tilt, drop the magazine, seat a fresh one
+    let reloadTilt = 0, magDrop = 0;
+    if (me.reloadTimer > 0) {
+      const k = 1 - me.reloadTimer / RIFLE.reloadTime;
+      reloadTilt = Math.sin(Math.min(1, k * 1.15) * Math.PI) * 0.55;
+      magDrop = k < 0.35 ? k / 0.35 : k < 0.55 ? 1 : Math.max(0, 1 - (k - 0.55) / 0.3);
+    }
+    const hip = new THREE.Vector3(0.2, -0.2, -0.42), ads = new THREE.Vector3(0, -0.118, -0.3);
+    const p = hip.lerp(ads, this.adsK);
+    p.x += Math.sin(this.bobPhase) * 0.012 * bob - this.swayX * 0.4;
+    p.y += Math.abs(Math.cos(this.bobPhase)) * 0.012 * bob + this.swayY * 0.3 - this.sprintK * 0.08 - reloadTilt * 0.06;
+    p.z += this.kick * 0.06;
+    vm.root.position.copy(p);
+    vm.root.rotation.set(this.kick * 0.12 + this.swayY - this.sprintK * 0.35 + reloadTilt * 0.4, this.swayX + this.sprintK * 0.55, -reloadTilt * 0.9 + this.sprintK * 0.25);
+    vm.mag.position.y = -0.11 - magDrop * 0.35;
+    vm.mag.visible = magDrop < 0.95;
+    // muzzle flash
+    this.flashT -= dt;
+    const on = this.flashT > 0;
+    vm.flash.material.opacity = on ? 1 : 0;
+    vm.flash.material.rotation = Math.random() * 6;
+    if (vm.flashLight) vm.flashLight.intensity = on ? 8 : 0;
+  }
+
+  private draw(withViewModel: boolean) {
+    if (this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera);
+    if (withViewModel && this.vm) {
+      this.renderer.autoClear = false;
+      this.renderer.clearDepth();
+      this.renderer.render(this.viewScene, this.viewCam);
+      this.renderer.autoClear = true;
+    }
+  }
+
+  /** Put the camera at pivot + offset, pulled in so it never ends up inside level geometry. */
+  private placeOrbitCam(px: number, py: number, pz: number, ox: number, oy: number, oz: number) {
+    const len = Math.hypot(ox, oy, oz);
+    let k = 1;
+    if (len > 1e-3) {
+      const dir = v3(ox / len, oy / len, oz / len);
+      const hit = this.world.raycast(v3(px, py, pz), dir, len + 0.35);
+      if (hit < len + 0.35) k = Math.max(0, hit - 0.35) / len;
+    }
+    this.camera.position.set(px + ox * k, py + oy * k, pz + oz * k);
+  }
+
+  /** Project a world point to screen pixels (null if behind the camera). */
+  project(p: Vec3, out: { x: number; y: number }): boolean {
+    const v = new THREE.Vector3(p.x, p.y, p.z).project(this.camera);
+    if (v.z > 1 || v.z < -1) return false;
+    out.x = (v.x * 0.5 + 0.5) * innerWidth; out.y = (-v.y * 0.5 + 0.5) * innerHeight;
+    return true;
+  }
+
+  clearMatch() {
+    for (const av of this.avatars.values()) this.scene.remove(av.rig.root);
+    this.avatars.clear();
+    this.effects.clear();
+    this.adsK = 0;
+  }
+
+  get adsAmount() { return this.adsK; }
+}
