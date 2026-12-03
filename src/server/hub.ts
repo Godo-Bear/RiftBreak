@@ -1,7 +1,7 @@
 import { Lobby, lobbyCode } from '../shared/match/lobby';
 import { isModeId } from '../shared/modes';
 import { Matchmaker, type MatchPlan, type MatchmakerOptions } from '../shared/match/matchmaker';
-import { NEXUS_09 } from '../shared/map/nexus09';
+import { isMapId, MAPS, type MapId } from '../shared/map/index';
 import { NavGrid } from '../shared/nav/navgrid';
 import { PROTOCOL_VERSION, sanitizeInput, type ClientMsg, type ServerMsg } from '../shared/net/protocol';
 import type { InputCmd } from '../shared/sim/types';
@@ -29,14 +29,20 @@ export class Hub {
   readonly matchmaker: Matchmaker;
   readonly lobbies = new Map<string, Lobby>();
   readonly sessions = new Map<string, MatchSession>();
-  private readonly nav: NavGrid;
+  /** Navigation grids per map, built on first use and shared by every session on that map. */
+  private readonly navs = new Map<MapId, NavGrid>();
   private seq = 0;
   private statusTimer = 0;
   time = 0;
 
   constructor(opts?: Partial<MatchmakerOptions>) {
     this.matchmaker = new Matchmaker({ fillDelay: 12, botDifficulty: 'normal', ...opts });
-    this.nav = new NavGrid(new World(NEXUS_09)); // static: shared by every session
+  }
+
+  navFor(map: MapId): NavGrid {
+    let n = this.navs.get(map);
+    if (!n) { n = new NavGrid(new World(MAPS[map])); this.navs.set(map, n); }
+    return n;
   }
 
   connect(send: (m: ServerMsg) => void): Conn {
@@ -110,7 +116,7 @@ export class Hub {
         const l = c.lobby ? this.lobbies.get(c.lobby) : undefined;
         if (!l) return c.send({ t: 'error', msg: 'Not in a lobby' });
         let err: string | null = null;
-        if (m.t === 'lobbyConfig') err = l.configure(c.id, { teamSize: m.teamSize, botDifficulty: DIFFS.includes(m.botDifficulty as never) ? m.botDifficulty : undefined, fillBots: m.fillBots, mode: isModeId(m.mode) ? m.mode : undefined });
+        if (m.t === 'lobbyConfig') err = l.configure(c.id, { teamSize: m.teamSize, botDifficulty: DIFFS.includes(m.botDifficulty as never) ? m.botDifficulty : undefined, fillBots: m.fillBots, mode: isModeId(m.mode) ? m.mode : undefined, map: isMapId(m.map) || m.map === 'random' ? m.map : undefined });
         else if (m.t === 'lobbyRole') err = l.setRole(c.id, m.role === 0 || m.role === 1 ? m.role : 'spectator');
         else {
           const plan = l.start(c.id);
@@ -168,7 +174,7 @@ export class Hub {
 
   startMatch(plan: MatchPlan): MatchSession {
     const id = `m${++this.seq}`;
-    const s = new MatchSession(id, plan, (this.seq * 7919) % 100000 + 1, this.nav, (cid) => this.conns.get(cid)?.token ?? cid);
+    const s = new MatchSession(id, plan, (this.seq * 7919) % 100000 + 1, this.navFor(plan.map), (cid) => this.conns.get(cid)?.token ?? cid);
     this.sessions.set(id, s);
     for (const cid of s.clients.keys()) {
       const c = this.conns.get(cid);

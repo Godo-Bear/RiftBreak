@@ -27,6 +27,7 @@ function std(set: TexSet | null, color: number, rough: number, metal: number, re
  */
 export function buildMap(map: MapDef, quality: 'low' | 'medium' | 'high'): MapVisual {
   const root = new THREE.Group();
+  const th = map.theme ?? { background: 0x070b11, fog: 0x070b11, fogDensity: 0.009, floor: 0xb8c2cc, wall: 0xd0d8e0, neutral: CYAN, hazard: 0x38c8ff, sky: 'ceiling' as const };
   const texSize = quality === 'low' ? 256 : 512;
   const aniso = quality === 'high' ? 8 : quality === 'medium' ? 4 : 1;
 
@@ -39,9 +40,10 @@ export function buildMap(map: MapDef, quality: 'low' | 'medium' | 'high'): MapVi
     barrier: panelSet('#5b6470', 16, texSize, aniso, { panels: 2 }),
   };
   const mats: Record<string, THREE.Material> = {
-    floor: std(sets.floor, 0xb8c2cc, 0.85, 0.55),
-    pit: std(sets.floor, 0x6f7b88, 0.7, 0.6),
-    wall: std(sets.wall, 0xd0d8e0, 0.75, 0.45),
+    floor: std(sets.floor, th.floor, 0.85, 0.55),
+    pit: std(sets.floor, new THREE.Color(th.floor).multiplyScalar(0.6).getHex(), 0.7, 0.6),
+    wall: std(sets.wall, th.wall, 0.75, 0.45),
+    tank: new THREE.MeshStandardMaterial({ color: 0xbfe9ff, roughness: 0.15, metalness: 0.3, emissive: new THREE.Color(th.neutral).multiplyScalar(0.35) }),
     outer: std(sets.wallDark, 0xb0b8c0, 0.8, 0.4),
     crate: std(sets.crate, 0xc8d0d8, 0.6, 0.55),
     rack: std(sets.metal, 0x9aa4b0, 0.45, 0.75, 1, { emissive: new THREE.Color(0x0a1a28) }),
@@ -54,7 +56,7 @@ export function buildMap(map: MapDef, quality: 'low' | 'medium' | 'high'): MapVi
   const pick = (s: SolidDef): string => {
     if (s.kind === 'floor') return s.style === 'pit' ? 'pit' : 'floor';
     if (s.kind === 'wall') return s.style === 'outer' ? 'outer' : 'wall';
-    if (s.kind === 'cover' || s.kind === 'coverLow') return s.style === 'rack' ? 'rack' : s.style === 'barrier' ? 'barrier' : 'crate';
+    if (s.kind === 'cover' || s.kind === 'coverLow') return s.style === 'rack' ? 'rack' : s.style === 'barrier' ? 'barrier' : s.style === 'tank' ? 'tank' : 'crate';
     if (s.kind === 'walkway') return 'walkway';
     if (s.kind === 'pillar') return 'pillar';
     if (s.kind === 'rail') return 'rail';
@@ -118,10 +120,15 @@ export function buildMap(map: MapDef, quality: 'low' | 'medium' | 'high'): MapVi
       }
     }
   }
-  // pit edge warning lights
-  for (const z of [-10, 10]) stripGeo.cyan.push(worldBox([-10.5, -0.02, z - 0.06], [10.5, 0.03, z + 0.06]));
-  for (const x of [-14, 14]) stripGeo.cyan.push(worldBox([x - 0.06, -0.02, -10], [x + 0.06, 0.03, 10]));
-  const stripMats: Record<string, THREE.Material> = { blue: strip(BLUE), orange: strip(ORANGE), cyan: strip(CYAN) };
+  // edge warning lights around every sunken area (pit / trench / channel lip at floor level)
+  for (const s of map.solids) if (s.kind === 'floor' && s.style === 'pit') {
+    const [x0, , z0] = s.min, [x1, , z1] = s.max;
+    for (const z of [z0, z1]) stripGeo.cyan.push(worldBox([x0, -0.02, z - 0.06], [x1, 0.03, z + 0.06]));
+    for (const x of [x0, x1]) stripGeo.cyan.push(worldBox([x - 0.06, -0.02, z0], [x + 0.06, 0.03, z1]));
+  }
+  // tank glow bands
+  for (const s of map.solids) if (s.style === 'tank') for (const y of [0.5, s.max[1] - 0.4]) stripGeo.cyan.push(worldBox([s.min[0] - 0.03, y, s.min[2] - 0.03], [s.max[0] + 0.03, y + 0.08, s.max[2] + 0.03]));
+  const stripMats: Record<string, THREE.Material> = { blue: strip(BLUE), orange: strip(ORANGE), cyan: strip(th.neutral) };
   for (const [k, list] of Object.entries(stripGeo)) {
     if (!list.length) continue;
     root.add(new THREE.Mesh(mergeGeometries(list, false)!, stripMats[k]));
@@ -135,29 +142,50 @@ export function buildMap(map: MapDef, quality: 'low' | 'medium' | 'high'): MapVi
   for (const s of map.solids) if (s.kind === 'coverLow' && s.style === 'barrier') hazList.push(worldBox([s.min[0] - 0.01, s.max[1] - 0.18, s.min[2] - 0.01], [s.max[0] + 0.01, s.max[1] + 0.01, s.max[2] + 0.01], 1));
   if (hazList.length) root.add(new THREE.Mesh(mergeGeometries(hazList, false)!, hazMat));
 
-  // ---- overhead structure (visual only, well above play space)
-  const girderMat = new THREE.MeshStandardMaterial({ color: 0x1c232b, roughness: 0.6, metalness: 0.8 });
-  const girders: THREE.BufferGeometry[] = [];
-  for (let z = -40; z <= 40; z += 10) girders.push(worldBox([map.bounds.minX, 13, z - 0.4], [map.bounds.maxX, 14, z + 0.4]));
-  for (const x of [-24, -8, 8, 24]) girders.push(worldBox([x - 0.3, 13.2, map.bounds.minZ], [x + 0.3, 13.8, map.bounds.maxZ]));
-  root.add(new THREE.Mesh(mergeGeometries(girders, false)!, girderMat));
-  // hanging light bars
-  const lampMat = new THREE.MeshBasicMaterial({ color: 0xcfe8ff, toneMapped: false });
-  const lamps: THREE.BufferGeometry[] = [];
-  for (let z = -30; z <= 30; z += 20) for (const x of [-16, 0, 16]) lamps.push(worldBox([x - 2, 12.4, z - 0.12], [x + 2, 12.55, z + 0.12]));
-  root.add(new THREE.Mesh(mergeGeometries(lamps, false)!, lampMat));
+  const B = map.bounds;
+  if (th.sky === 'ceiling') {
+    // ---- overhead structure (visual only, well above play space)
+    const top = Math.max(...map.solids.filter((s) => s.kind === 'wall').map((s) => s.max[1]), 10) + 1;
+    const girderMat = new THREE.MeshStandardMaterial({ color: 0x1c232b, roughness: 0.6, metalness: 0.8 });
+    const girders: THREE.BufferGeometry[] = [];
+    for (let z = B.minZ + 6; z <= B.maxZ - 6; z += 10) girders.push(worldBox([B.minX, top, z - 0.4], [B.maxX, top + 1, z + 0.4]));
+    for (let x = B.minX + 8; x <= B.maxX - 8; x += 16) girders.push(worldBox([x - 0.3, top + 0.2, B.minZ], [x + 0.3, top + 0.8, B.maxZ]));
+    root.add(new THREE.Mesh(mergeGeometries(girders, false)!, girderMat));
+    // hanging light bars
+    const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xcfe8ff).lerp(new THREE.Color(th.neutral), 0.25), toneMapped: false });
+    const lamps: THREE.BufferGeometry[] = [];
+    for (let z = B.minZ + 12; z <= B.maxZ - 12; z += 20) for (const x of [B.minX / 2, 0, B.maxX / 2]) lamps.push(worldBox([x - 2, top - 0.6, z - 0.12], [x + 2, top - 0.45, z + 0.12]));
+    root.add(new THREE.Mesh(mergeGeometries(lamps, false)!, lampMat));
+  } else {
+    // ---- open space: a starfield and a distant planet
+    const n = quality === 'low' ? 500 : 1400, pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, r = 200 + Math.random() * 40;
+      const sq = Math.sqrt(1 - u * u);
+      pos[i * 3] = Math.cos(a) * sq * r; pos[i * 3 + 1] = u * r * 0.8 + 10; pos[i * 3 + 2] = Math.sin(a) * sq * r;
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    root.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0xcfd8ff, size: 1.3, sizeAttenuation: false, fog: false })));
+    const planet = new THREE.Mesh(new THREE.SphereGeometry(60, 32, 20), new THREE.MeshStandardMaterial({ color: 0x3b2a6e, emissive: new THREE.Color(0x1a0f3a), roughness: 1, fog: false }));
+    planet.position.set(-150, -90, 160);
+    root.add(planet);
+    // platform undersides glow so the decks read against the void
+    const under: THREE.BufferGeometry[] = [];
+    for (const s of map.solids) if (s.kind === 'floor') under.push(worldBox([s.min[0] + 0.5, s.min[1] - 0.05, s.min[2] + 0.5], [s.max[0] - 0.5, s.min[1], s.max[2] - 0.5]));
+    if (under.length) root.add(new THREE.Mesh(mergeGeometries(under, false)!, new THREE.MeshBasicMaterial({ color: new THREE.Color(th.neutral).multiplyScalar(0.35), toneMapped: false })));
+  }
 
   // ---- wall displays
-  for (const [x, z, rotY, team] of [[0, -27.9 + 4, 0, 0], [0, 27.9 - 4, Math.PI, 1], [-24.02, 9, Math.PI / 2, 2], [24.02, -9, -Math.PI / 2, 2]] as [number, number, number, number][]) {
-    const scr = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), new THREE.MeshBasicMaterial({ map: screenTexture(team, aniso), toneMapped: false }));
-    scr.position.set(x, 6.8, z); scr.rotation.y = rotY;
+  for (const sc of map.screens ?? []) {
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), new THREE.MeshBasicMaterial({ map: screenTexture(sc.team, aniso), toneMapped: false }));
+    scr.position.set(sc.pos.x, sc.pos.y, sc.pos.z); scr.rotation.y = sc.rotY;
     root.add(scr);
   }
 
   // ---- spawn pads
   for (const s of map.spawns) {
     const pad = new THREE.Mesh(new THREE.RingGeometry(0.7, 0.9, 32), new THREE.MeshBasicMaterial({ color: s.team === 0 ? BLUE : ORANGE, transparent: true, opacity: 0.55, toneMapped: false, side: THREE.DoubleSide }));
-    pad.rotation.x = -Math.PI / 2; pad.position.set(s.pos.x, 0.02, s.pos.z);
+    pad.rotation.x = -Math.PI / 2; pad.position.set(s.pos.x, s.pos.y + 0.02, s.pos.z);
     root.add(pad);
   }
 
@@ -178,40 +206,61 @@ export function buildMap(map: MapDef, quality: 'low' | 'medium' | 'high'): MapVi
     root.add(g);
   }
 
-  // ---- reactor landmark (no collision beyond its box in the MapDef)
-  const reactor = new THREE.Group();
-  const R = map.reactor!;
-  reactor.position.set(R.pos.x, R.pos.y, R.pos.z);
-  const metal = mats.reactor;
-  const baseRing = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.0, 0.9, 24), metal); baseRing.position.y = 0.45;
-  const coreMat = new THREE.MeshBasicMaterial({ color: 0x9ff2ff, toneMapped: false });
-  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, R.height + 4, 20, 1, true), coreMat); core.position.y = (R.height + 4) / 2;
-  const glass = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, R.height - 1, 24, 1, true),
-    new THREE.MeshStandardMaterial({ color: 0x66d8ff, transparent: true, opacity: 0.18, roughness: 0.05, metalness: 0.1, emissive: new THREE.Color(0x0c4a66), side: THREE.DoubleSide, depthWrite: false }));
-  glass.position.y = 0.9 + (R.height - 1) / 2;
-  const cage: THREE.Mesh[] = [];
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.22, R.height - 0.6, 0.22), metal);
-    bar.position.set(Math.cos(a) * 1.95, 0.9 + (R.height - 0.6) / 2, Math.sin(a) * 1.95);
-    cage.push(bar);
-  }
+  // ---- landmark (reactor or antenna; collision is the box in the MapDef)
   const rings: THREE.Mesh[] = [];
-  for (let i = 0; i < 3; i++) {
-    const r = new THREE.Mesh(new THREE.TorusGeometry(2.25, 0.09, 8, 40), new THREE.MeshBasicMaterial({ color: i === 1 ? ORANGE : CYAN, toneMapped: false }));
-    r.position.y = 1.8 + i * 1.7; r.rotation.x = Math.PI / 2;
-    rings.push(r);
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0x9ff2ff, toneMapped: false });
+  const R = map.reactor;
+  if (R) {
+    const lm = new THREE.Group();
+    lm.position.set(R.pos.x, R.pos.y, R.pos.z);
+    const metal = mats.reactor;
+    if (R.style === 'antenna') {
+      coreMat.color.setHex(th.neutral);
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(R.radius * 0.55, R.radius, R.height, 8), metal); mast.position.y = R.height / 2;
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, R.height + 30, 8, 1, true), coreMat); beam.position.y = (R.height + 30) / 2;
+      const dish = new THREE.Mesh(new THREE.SphereGeometry(3.2, 24, 10, 0, Math.PI * 2, 0, Math.PI / 3), metal);
+      dish.position.y = R.height + 0.4; dish.rotation.x = Math.PI;
+      lm.add(mast, beam, dish);
+      for (let i = 0; i < 3; i++) {
+        const r = new THREE.Mesh(new THREE.TorusGeometry(R.radius + 0.9 + i * 0.6, 0.07, 8, 40), new THREE.MeshBasicMaterial({ color: i === 1 ? 0xffd34d : th.neutral, toneMapped: false }));
+        r.position.y = 1.8 + i * 1.7; r.rotation.x = Math.PI / 2;
+        rings.push(r);
+      }
+      lm.add(...rings);
+    } else {
+      const baseRing = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.0, 0.9, 24), metal); baseRing.position.y = 0.45;
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, R.height + 4, 20, 1, true), coreMat); core.position.y = (R.height + 4) / 2;
+      const glass = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, R.height - 1, 24, 1, true),
+        new THREE.MeshStandardMaterial({ color: 0x66d8ff, transparent: true, opacity: 0.18, roughness: 0.05, metalness: 0.1, emissive: new THREE.Color(0x0c4a66), side: THREE.DoubleSide, depthWrite: false }));
+      glass.position.y = 0.9 + (R.height - 1) / 2;
+      const cage: THREE.Mesh[] = [];
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.22, R.height - 0.6, 0.22), metal);
+        bar.position.set(Math.cos(a) * 1.95, 0.9 + (R.height - 0.6) / 2, Math.sin(a) * 1.95);
+        cage.push(bar);
+      }
+      for (let i = 0; i < 3; i++) {
+        const r = new THREE.Mesh(new THREE.TorusGeometry(2.25, 0.09, 8, 40), new THREE.MeshBasicMaterial({ color: i === 1 ? ORANGE : CYAN, toneMapped: false }));
+        r.position.y = 1.8 + i * 1.7; r.rotation.x = Math.PI / 2;
+        rings.push(r);
+      }
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.4, 0.5, 24), metal); cap.position.y = R.height - 0.25;
+      lm.add(baseRing, core, glass, cap, ...cage, ...rings);
+    }
+    root.add(lm);
   }
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.4, 0.5, 24), metal); cap.position.y = R.height - 0.25;
-  reactor.add(baseRing, core, glass, cap, ...cage, ...rings);
-  // plasma pool (the hazard) around the reactor base
-  const hzd = map.hazards[0];
-  const plasmaMat = new THREE.MeshBasicMaterial({ color: 0x38c8ff, transparent: true, opacity: 0.55, toneMapped: false, side: THREE.DoubleSide, depthWrite: false });
-  const plasma = new THREE.Mesh(new THREE.RingGeometry(2.3, hzd.radius, 48, 1), plasmaMat);
-  plasma.rotation.x = -Math.PI / 2; plasma.position.set(hzd.center.x, hzd.center.y + 0.04, hzd.center.z);
-  const plasmaEdge = new THREE.Mesh(new THREE.RingGeometry(hzd.radius - 0.08, hzd.radius + 0.04, 64), new THREE.MeshBasicMaterial({ color: 0xffd34d, toneMapped: false, side: THREE.DoubleSide }));
-  plasmaEdge.rotation.x = -Math.PI / 2; plasmaEdge.position.set(hzd.center.x, hzd.center.y + 0.05, hzd.center.z);
-  root.add(reactor, plasma, plasmaEdge);
+  // ---- hazard pools (plasma, coolant, molten metal) in the theme's hazard colour
+  const plasmaMat = new THREE.MeshBasicMaterial({ color: th.hazard, transparent: true, opacity: 0.55, toneMapped: false, side: THREE.DoubleSide, depthWrite: false });
+  const edgeMat = new THREE.MeshBasicMaterial({ color: 0xffd34d, toneMapped: false, side: THREE.DoubleSide });
+  for (const hzd of map.hazards) {
+    const ringed = R && Math.hypot(R.pos.x - hzd.center.x, R.pos.z - hzd.center.z) < 0.5;
+    const pool = new THREE.Mesh(ringed ? new THREE.RingGeometry(2.3, hzd.radius, 48, 1) : new THREE.CircleGeometry(hzd.radius, 48), plasmaMat);
+    pool.rotation.x = -Math.PI / 2; pool.position.set(hzd.center.x, hzd.center.y + 0.04, hzd.center.z);
+    const edge = new THREE.Mesh(new THREE.RingGeometry(hzd.radius - 0.08, hzd.radius + 0.04, 64), edgeMat);
+    edge.rotation.x = -Math.PI / 2; edge.position.set(hzd.center.x, hzd.center.y + 0.05, hzd.center.z);
+    root.add(pool, edge);
+  }
 
   // ---- lights
   for (const l of map.lights) {
@@ -224,8 +273,7 @@ export function buildMap(map: MapDef, quality: 'low' | 'medium' | 'high'): MapVi
     root,
     update(t: number, stations: number[]) {
       rings.forEach((r, i) => { r.rotation.z = t * (0.4 + i * 0.25) * (i % 2 ? -1 : 1); r.position.y = 1.8 + i * 1.7 + Math.sin(t * 1.3 + i) * 0.15; });
-      const pulse = 0.75 + 0.25 * Math.sin(t * 3.1);
-      coreMat.color.setRGB(0.55 * pulse + 0.2, 0.9 * pulse + 0.1, 1.0);
+      if (R?.style !== 'antenna') { const pulse = 0.75 + 0.25 * Math.sin(t * 3.1); coreMat.color.setRGB(0.55 * pulse + 0.2, 0.9 * pulse + 0.1, 1.0); }
       plasmaMat.opacity = 0.45 + 0.15 * Math.sin(t * 2.3);
       stations.forEach((cd, i) => { const m = stationRings[i]; if (m) { m.color.set(cd > 0 ? 0x334a40 : 0x4ff0b0); } });
     },

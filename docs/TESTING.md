@@ -13,6 +13,10 @@
   no firing without LOS, no firing with an empty magazine, no ammo above limits, cooldowns respected, reaction delays,
   no geometry penetration > 10 cm, no out-of-bounds/falling through floors, stuck episodes < 6 s, varied tactics,
   power usage, 5v5 AI cost, elite beats easy, elite reacts faster and aims better, personality differences.
+* `tests/maps.test.ts` — for every map: symmetric spawns, every spawn/station/tactical point on the nav graph and
+  reachable, every zone walkable, no nav node inside geometry, a 3v3 hard-bot match to a result with no shots through
+  walls; lobby map choice reaches the match plan; story missions on other maps reference zones that exist there.
+  `npx tsx tools/maps-check.ts [mapId] [teamSize]` prints a longer per-map report.
 * `tests/perception.test.ts` — no wallhacks (25 random occluded placements), FOV, last-known-position memory,
   reaction delay, hearing through walls, teammate sounds ignored.
 * `tests/matchmaking.test.ts` — 4/3/2/1 humans in 2v2, real players first, overflow, cancel/requeue, 1v1–5v5,

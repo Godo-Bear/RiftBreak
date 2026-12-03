@@ -38,6 +38,7 @@ try {
   // ---- practice: play 1 human + 3 bots (2v2)
   await page.click('[data-a=practice]');
   await page.click('[data-seg=diff] button[data-v=hard]');
+  await page.click('[data-seg=map] button[data-v=nexus09]');
   await page.click('[data-a=go]');
   // 30s loadout phase: pick a different Q power, then ready up (only human -> starts immediately)
   await page.waitForSelector('[data-a=ready]', { timeout: 30000 });
@@ -98,6 +99,24 @@ try {
   await page.mouse.click(640, 360);
   await page.waitForTimeout(5000);
   await page.screenshot({ path: `${out}/04-spectate.png` });
+
+  // ---- the other arenas: spectate a bot match on each and check the renderer switched maps
+  for (const [i, id] of ['cryo7', 'helix', 'foundry'].entries()) {
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => window.riftbreak.paused || window.riftbreak.togglePause());
+    await page.waitForSelector('[data-a=leave]');
+    await page.click('[data-a=leave]');
+    await page.click('[data-a=practice]');
+    await page.click('[data-seg=role] button[data-v=spectate]');
+    await page.click(`[data-seg=map] button[data-v=${id}]`);
+    await page.click('[data-a=go]');
+    await page.waitForFunction(() => window.riftbreak?.driver?.state?.phase === 'live', null, { timeout: 30000 });
+    const got = await page.evaluate(() => ({ info: window.riftbreak.driver.state.info.mapId, view: window.riftbreak.view.map.id }));
+    check(`map ${id}: match and renderer use it`, got.info === id && got.view === id, JSON.stringify(got));
+    await page.mouse.click(640, 360);
+    await page.waitForTimeout(4000);
+    await page.screenshot({ path: `${out}/04-map-${i + 1}-${id}.png` });
+  }
 
   // ---- story campaign: mission 1-1 from the campaign screen to the debrief
   await page.keyboard.press('Escape');

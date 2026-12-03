@@ -1,6 +1,7 @@
 import { botName, PERSONALITIES } from '../ai/profiles';
 import type { Difficulty, Personality } from '../sim/types';
 import type { ModeId } from '../modes';
+import { MAP_IDS, type MapId } from '../map/index';
 
 export interface SlotPlan {
   team: number;
@@ -14,6 +15,7 @@ export interface SlotPlan {
 export interface MatchPlan {
   teamSize: number;
   mode: ModeId;
+  map: MapId;
   slots: SlotPlan[];
   spectators: string[];
   private: boolean;
@@ -107,9 +109,19 @@ export class Matchmaker {
     const humans = tickets.map((t) => ({ clientId: t.clientId, name: t.name, team: -1 }));
     // balance humans across teams (alternate), so bots fill evenly
     humans.forEach((h, i) => { h.team = i % 2; });
-    return planFromAssignments(size, humans, this.opts.botDifficulty, false, [], () => this.botCounter++, true, tickets[0]?.mode ?? 'clash');
+    return planFromAssignments(size, humans, this.opts.botDifficulty, false, [], () => this.botCounter++, true, tickets[0]?.mode ?? 'clash', this.nextMap(size));
+  }
+
+  private mapTurn = 0;
+  /** Public matches rotate through the maps (the compact FOUNDRY only for up to 3v3). */
+  private nextMap(size: number): MapId {
+    const pool = mapsForSize(size);
+    return pool[this.mapTurn++ % pool.length];
   }
 }
+
+/** Maps that suit a team size (FOUNDRY is built for 1v1 - 3v3). */
+export const mapsForSize = (size: number): MapId[] => MAP_IDS.filter((m) => m !== 'foundry' || size <= 3);
 
 /**
  * Turn human team assignments into a full roster, filling remaining slots with
@@ -124,6 +136,7 @@ export function planFromAssignments(
   nextBot: () => number,
   fillBots = true,
   mode: ModeId = 'clash',
+  map: MapId = 'nexus09',
 ): MatchPlan {
   const slots: SlotPlan[] = [];
   for (const team of [0, 1]) {
@@ -138,5 +151,5 @@ export function planFromAssignments(
       slots.push({ team, kind: 'bot', name: botName(n), personality: order[(i - mine.length) % 4] ?? PERSONALITIES[n % 4], difficulty: botDifficulty });
     }
   }
-  return { teamSize, mode, slots, spectators, private: isPrivate, botDifficulty };
+  return { teamSize, mode, map, slots, spectators, private: isPrivate, botDifficulty };
 }

@@ -34,6 +34,17 @@ export interface HazardDef { kind: 'plasma'; center: Vec3; radius: number; yMin:
 export interface LightDef { pos: Vec3; color: number; intensity: number; distance: number }
 export interface TacticalPointDef { pos: Vec3; type: 'hold' | 'overwatch' | 'flank'; team?: number; facingYaw?: number }
 
+/** Visual theme (rendering only; gameplay never reads it). */
+export interface MapTheme {
+  background: number; fog: number; fogDensity: number;
+  /** Tints for floor and wall panels. */
+  floor: number; wall: number;
+  /** Neutral accent (bridges, rails, edge lights) and hazard colour. */
+  neutral: number; hazard: number;
+  /** 'ceiling' = indoor girders and lamps, 'space' = open starfield. */
+  sky: 'ceiling' | 'space';
+}
+
 export interface MapDef {
   id: string;
   name: string;
@@ -48,6 +59,9 @@ export interface MapDef {
   lights: LightDef[];
   ammoStations: Vec3[];
   tacticalPoints: TacticalPointDef[];
-  /** Landmark used for rendering (central reactor). */
-  reactor?: { pos: Vec3; radius: number; height: number };
+  /** Landmark used for rendering (central reactor or antenna). */
+  reactor?: { pos: Vec3; radius: number; height: number; style?: 'reactor' | 'antenna' };
+  theme?: MapTheme;
+  /** Team wall displays (team 2 = neutral). */
+  screens?: { pos: Vec3; rotY: number; team: number }[];
 }

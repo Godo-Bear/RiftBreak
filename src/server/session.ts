@@ -1,5 +1,5 @@
 import { BotManager } from '../shared/ai/botManager';
-import { NEXUS_09 } from '../shared/map/nexus09';
+import { mapById } from '../shared/map/index';
 import type { MatchPlan } from '../shared/match/matchmaker';
 import type { NavGrid } from '../shared/nav/navgrid';
 import { matchResult, rosterOf, snapshot, statsOf, type MatchInfo, type ServerMsg } from '../shared/net/protocol';
@@ -34,7 +34,7 @@ export class MatchSession {
 
   constructor(readonly id: string, plan: MatchPlan, seed: number, nav: NavGrid, tokenOf: (clientId: string) => string) {
     const cfg = teamClashConfig(plan.teamSize, { mode: plan.mode });
-    this.game = new Game(NEXUS_09, cfg, seed, nav);
+    this.game = new Game(mapById(plan.map), cfg, seed, nav);
     for (const s of plan.slots) {
       const p = this.game.addPlayer({ name: s.name, team: s.team, controller: s.kind, personality: s.personality, difficulty: s.difficulty });
       if (s.kind === 'human' && s.clientId) {
@@ -45,7 +45,7 @@ export class MatchSession {
     }
     for (const sp of plan.spectators) this.clients.set(sp, -1);
     this.bots = new BotManager(this.game, seed * 13 + 5);
-    this.info = { matchId: id, mapId: NEXUS_09.id, cfg, roster: rosterOf(this.game), private: plan.private, botDifficulty: plan.botDifficulty, seed };
+    this.info = { matchId: id, mapId: this.game.map.id, cfg, roster: rosterOf(this.game), private: plan.private, botDifficulty: plan.botDifficulty, seed };
   }
 
   attach(c: SessionClient, reconnect = false) {

@@ -1,5 +1,5 @@
 import { TICK_DT } from '../shared/config';
-import { NEXUS_09 } from '../shared/map/nexus09';
+import { mapById } from '../shared/map';
 import { lerp, v3, wrapAngle, type Vec3 } from '../shared/math';
 import { FIELD_KINDS, PF, PROJ_KINDS, type MatchInfo, type ServerMsg, type Snapshot } from '../shared/net/protocol';
 import { MODES } from '../shared/modes';
@@ -48,7 +48,7 @@ export class NetDriver implements MatchDriver {
   consumeLookReset(): { yaw: number; pitch: number } | null { const r = this.lookReset; this.lookReset = null; return r; }
 
   constructor(private net: NetClient, info: MatchInfo, world?: World) {
-    this.world = world ?? new World(NEXUS_09);
+    this.world = world ?? new World(mapById(info.mapId));
     this.localId = info.you;
     this.state = {
       info, phase: (info.cfg.loadout ?? 0) > 0 ? 'loadout' : 'warmup', timeLeft: info.cfg.timeLimit, warmupLeft: info.cfg.warmup, loadoutLeft: info.cfg.loadout ?? 0, scores: [0, 0],

@@ -14,7 +14,7 @@ export type ClientMsg =
   | { t: 'cancelQueue' }
   | { t: 'createLobby'; teamSize: number; botDifficulty: Difficulty }
   | { t: 'joinLobby'; code: string }
-  | { t: 'lobbyConfig'; teamSize?: number; botDifficulty?: Difficulty; fillBots?: boolean; mode?: string }
+  | { t: 'lobbyConfig'; teamSize?: number; botDifficulty?: Difficulty; fillBots?: boolean; mode?: string; map?: string }
   | { t: 'lobbyRole'; role: LobbyRole }
   | { t: 'startLobby' }
   | { t: 'leaveLobby' }

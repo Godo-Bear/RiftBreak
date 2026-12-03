@@ -1,6 +1,6 @@
 import { botName, PERSONALITIES } from '../ai/profiles';
 import type { BotManager } from '../ai/botManager';
-import { NEXUS_09 } from '../map/nexus09';
+import { mapById } from '../map';
 import type { AddPlayerOpts } from '../sim/game';
 import { teamClashConfig } from '../sim/teamclash';
 import type { ZoneDef } from '../map/types';
@@ -42,7 +42,7 @@ export function populateMission(game: Game, bots: BotManager, m: MissionDef, you
 
 /** Zone bounds used by hold objectives (also drawn by the client). */
 export function missionZone(m: MissionDef): ZoneDef | null {
-  return m.objective.kind === 'hold' ? NEXUS_09.zones.find((z) => z.id === (m.objective as { zone: string }).zone) ?? null : null;
+  return m.objective.kind === 'hold' ? mapById(m.map).zones.find((z) => z.id === (m.objective as { zone: string }).zone) ?? null : null;
 }
 
 export function inZone(z: ZoneDef, p: { x: number; y: number; z: number }) {

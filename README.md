@@ -1,8 +1,12 @@
 # RIFTBREAK
 
-Original futuristic competitive sci-fi FPS on NEXUS-09 (1v1–5v5). Bots fill empty slots with four personalities
+Original futuristic competitive sci-fi FPS (1v1–5v5). Bots fill empty slots with four personalities
 and four difficulties and follow the same rules as players.
 
+* **Maps:** NEXUS-09 (rift reactor, central plasma pit) · CRYO-7 (frozen vault split by a coolant trench, mezzanine
+  overwatch) · HELIX ARRAY (floating orbital decks, no walls — falling off is fatal) · FOUNDRY (compact smelting works
+  around a molten channel, best for 1v1–3v3). Pick a map (or Random) in Practice and private lobbies; Quick Match
+  rotates through the maps that suit the team size. Some campaign missions are fought on the new maps.
 * **Modes:** Team Clash · Arsenal Run (every kill swaps your gun down a ladder; a knife kill at the end wins) ·
   Low-G Clash (35% gravity) · Overcharge (ability cooldowns ×0.35). All modes work online and offline with bots.
 * **Loadout phase:** every match opens with a 30 s loadout screen (skipped as soon as every human is ready).

@@ -64,7 +64,7 @@ export class SceneView {
   /** Collision world, used to keep third-person / death cameras out of walls. */
   private world: World;
 
-  constructor(canvas: HTMLCanvasElement, readonly map: MapDef, readonly quality: Quality) {
+  constructor(canvas: HTMLCanvasElement, public map: MapDef, readonly quality: Quality) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality !== 'low', powerPreference: 'high-performance' });
     this.maxRatio = this.ratio = Math.min(devicePixelRatio, quality === 'high' ? 2 : quality === 'medium' ? 1.5 : 1);
     this.renderer.setPixelRatio(this.ratio);
@@ -78,7 +78,7 @@ export class SceneView {
     this.glow = glowTexture();
 
     this.scene.background = new THREE.Color(0x070b11);
-    this.scene.fog = new THREE.FogExp2(0x070b11, quality === 'low' ? 0.012 : 0.009);
+    this.scene.fog = new THREE.FogExp2(0x070b11, 0.009);
     // Image-based lighting: without an environment, metallic panels only respond to the few point
     // lights and read as pure black. A prefiltered neutral room gives every surface soft fill light.
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -101,6 +101,7 @@ export class SceneView {
     this.world = new World(map);
     this.mapVis = buildMap(map, quality);
     this.scene.add(this.mapVis.root);
+    this.applyTheme(map);
     this.effects = new Effects(this.glow, quality);
     this.scene.add(this.effects.root);
 
@@ -139,6 +140,36 @@ export class SceneView {
       this.avatars.set(p.id, a);
     }
     return a;
+  }
+
+  /** Switch the level: rebuilds the map visuals and collision used by the cameras. */
+  setMap(map: MapDef) {
+    if (map === this.map) return;
+    this.scene.remove(this.mapVis.root);
+    this.mapVis.root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+      // materials are shared per map build; dispose them with it
+      const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+      if (mat) (Array.isArray(mat) ? mat : [mat]).forEach((x) => {
+        const tm = x as THREE.MeshStandardMaterial;
+        for (const t of [tm.map, tm.roughnessMap, tm.bumpMap]) t?.dispose();
+        x.dispose();
+      });
+    });
+    this.map = map;
+    this.world = new World(map);
+    this.mapVis = buildMap(map, this.quality);
+    this.scene.add(this.mapVis.root);
+    this.applyTheme(map);
+  }
+
+  private applyTheme(map: MapDef) {
+    const th = map.theme;
+    (this.scene.background as THREE.Color).setHex(th?.background ?? 0x070b11);
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.color.setHex(th?.fog ?? 0x070b11);
+    fog.density = (th?.fogDensity ?? 0.009) * (this.quality === 'low' ? 1.3 : 1);
   }
 
   private vmCache = new Map<string, ViewModel>();

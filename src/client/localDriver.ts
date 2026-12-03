@@ -1,7 +1,7 @@
 import { BotManager } from '../shared/ai/botManager';
 import { botName, PERSONALITIES } from '../shared/ai/profiles';
 import { TICK_DT } from '../shared/config';
-import { NEXUS_09 } from '../shared/map/nexus09';
+import { mapById, type MapId } from '../shared/map';
 import { lerp, v3, type Vec3 } from '../shared/math';
 import type { NavGrid } from '../shared/nav/navgrid';
 import { matchResult, rosterOf } from '../shared/net/protocol';
@@ -27,6 +27,8 @@ export interface PracticeOptions {
   scoreLimit?: number;
   /** Campaign mission: builds the mission's squads and tracks its objective. */
   mission?: MissionDef;
+  /** Arena (ignored for missions, which name their own). */
+  map?: MapId;
   /** Campaign difficulty: enemy skill shift (-1 .. +1). */
   storyShift?: number;
 }
@@ -51,7 +53,8 @@ export class LocalDriver implements MatchDriver {
       ? missionConfig(m)
       : teamClashConfig(opts.teamSize, { mode: opts.mode ?? 'clash', ...(opts.timeLimit ? { timeLimit: opts.timeLimit } : {}), ...(opts.scoreLimit ? { scoreLimit: opts.scoreLimit } : {}) });
     const seed = (Date.now() % 100000) + 1;
-    this.game = new Game(NEXUS_09, cfg, seed, nav);
+    const map = mapById(m ? m.map : opts.map);
+    this.game = new Game(map, cfg, seed, nav);
     this.bots = new BotManager(this.game, seed + 3);
     let you = -1, bi = 0;
     if (m) {
@@ -74,7 +77,7 @@ export class LocalDriver implements MatchDriver {
     }
     this.localId = you;
     this.state = {
-      info: { matchId: 'local', mapId: NEXUS_09.id, cfg, roster: rosterOf(this.game), you, private: true, botDifficulty: opts.difficulty, seed },
+      info: { matchId: 'local', mapId: map.id, cfg, roster: rosterOf(this.game), you, private: true, botDifficulty: opts.difficulty, seed },
       phase: this.game.mode.phase, timeLeft: cfg.timeLimit, warmupLeft: cfg.warmup, loadoutLeft: this.game.mode.loadoutLeft, scores: [0, 0],
       players: new Map(), projectiles: [], fields: [], stations: [], events: [], result: null, ping: 0,
     };

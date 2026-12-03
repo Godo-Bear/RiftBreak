@@ -2,7 +2,7 @@ import { DIFFICULTY } from '../shared/ai/profiles';
 import { TEAM_NAMES } from '../shared/config';
 import type { LobbyState } from '../shared/match/lobby';
 import type { QueueStatus } from '../shared/match/matchmaker';
-import { NEXUS_09 } from '../shared/map/nexus09';
+import { MAPS, MAP_IDS, MAP_SIZES, mapById, type MapId } from '../shared/map';
 import { NavGrid } from '../shared/nav/navgrid';
 import type { ServerMsg } from '../shared/net/protocol';
 import type { Difficulty } from '../shared/sim/types';
@@ -58,8 +58,11 @@ class App {
   briefing: MissionDef | null = null;
   private objEl: HTMLElement | null = null;
   view: SceneView;
-  world = new World(NEXUS_09);
-  nav: NavGrid | null = null;
+  private worlds = new Map<string, World>();
+  private navs = new Map<string, NavGrid>();
+  worldFor(id: string) { const m = mapById(id); let w = this.worlds.get(m.id); if (!w) this.worlds.set(m.id, (w = new World(m))); return w; }
+  navFor(id: string) { const m = mapById(id); let n = this.navs.get(m.id); if (!n) this.navs.set(m.id, (n = new NavGrid(this.worldFor(m.id)))); return n; }
+  private pracMap: MapId | 'random' = 'random';
   input: InputManager;
   sfx = new Sfx();
   net = new NetClient();
@@ -78,7 +81,7 @@ class App {
   private resultShown = false;
 
   constructor() {
-    this.view = new SceneView(this.canvas, NEXUS_09, this.settings.quality);
+    this.view = new SceneView(this.canvas, MAPS.nexus09, this.settings.quality);
     this.view.fov = this.settings.fov;
     this.input = new InputManager(this.canvas);
     this.input.settings.sensitivity = this.settings.sensitivity;
@@ -239,6 +242,7 @@ class App {
     this.show(`<div class="menu single"><div class="panel"><h2>Practice vs Bots <span class="sub">OFFLINE</span></h2>
       <div class="row"><label>Game mode</label>${this.modeSeg(o.mode ?? 'clash')}</div><div class="note" id="mdesc">${MODES[o.mode ?? 'clash'].desc}</div>
       <div class="row"><label>Team size</label>${this.seg('size', [2, 3, 4, 5], o.teamSize, ['2v2', '3v3', '4v4', '5v5'])}</div>
+      <div class="row"><label>Map</label>${this.mapSeg(this.pracMap)}</div><div class="note" id="mapdesc">${this.mapDesc(this.pracMap)}</div>
       <div class="row"><label>Bot difficulty</label>${this.seg('diff', DIFFS, o.difficulty, DIFFS.map((d) => DIFFICULTY[d].label))}</div>
       <div class="row"><label>Role</label>${this.seg('role', ['play', 'spectate'], o.role, ['PLAY', 'SPECTATE BOTS'])}</div>
       <div class="note" id="pcomp"></div>
@@ -250,6 +254,7 @@ class App {
     };
     upd();
     this.bindSeg('size', (v) => { o.teamSize = Number(v); upd(); });
+    this.bindSeg('map', (v) => { this.pracMap = v as MapId | 'random'; (this.screen!.querySelector('#mapdesc') as HTMLElement).textContent = this.mapDesc(this.pracMap); });
     this.bindMode((m) => { o.mode = m; });
     this.bindSeg('diff', (v) => { o.difficulty = v as Difficulty; });
     this.bindSeg('role', (v) => { o.role = v as 'play' | 'spectate'; upd(); });
@@ -261,12 +266,15 @@ class App {
   }
 
   private startPractice(o: PracticeOptions) {
-    this.show(`<div class="menu single"><div class="panel"><h2>Loading NEXUS-09</h2><div class="note">Generating navigation data...</div></div></div>`);
-    setTimeout(() => {
-      if (!this.nav) this.nav = new NavGrid(this.world);
-      this.beginMatch(new LocalDriver(o, this.nav));
-    }, 30);
+    // missions name their arena; practice uses the menu choice (random picks one that suits the team size)
+    const pool = MAP_IDS.filter((id) => o.teamSize <= 3 || id !== 'foundry');
+    const id: MapId = o.mission ? mapById(o.mission.map).id as MapId : this.pracMap === 'random' ? pool[Math.floor(Math.random() * pool.length)] : this.pracMap;
+    this.show(`<div class="menu single"><div class="panel"><h2>Loading ${esc(MAPS[id].name)}</h2><div class="note">${esc(MAPS[id].description)}<br>Generating navigation data...</div></div></div>`);
+    setTimeout(() => this.beginMatch(new LocalDriver({ ...o, map: id }, this.navFor(id))), 30);
   }
+
+  private mapSeg(current: string) { return this.seg('map', ['random', ...MAP_IDS], current, ['RANDOM', ...MAP_IDS.map((m) => MAPS[m].name)]); }
+  private mapDesc(id: string) { return id === 'random' ? 'A random arena each match.' : `${MAPS[id as MapId].description} Best for ${MAP_SIZES[id as MapId]}.`; }
 
   async ensureOnline(): Promise<boolean> {
     if (this.net.connected) return true;
@@ -279,7 +287,7 @@ class App {
     this.show(`<div class="menu single"><div class="panel"><h2>Quick Match <span class="sub">ONLINE</span></h2>
       <div class="row"><label>Game mode</label>${this.modeSeg(this.queueMode)}</div><div class="note" id="mdesc">${MODES[this.queueMode].desc}</div>
       <div class="row"><label>Team size</label>${this.seg('size', [2, 3, 4, 5], size, ['2v2', '3v3', '4v4', '5v5'])}</div>
-      <div class="note">Real players are matched first. If not enough operators are online, empty slots are filled with bots so you never wait long.</div>
+      <div class="note">Real players are matched first. If not enough operators are online, empty slots are filled with bots so you never wait long. Maps rotate between NEXUS-09, CRYO-7, HELIX ARRAY and FOUNDRY (FOUNDRY for 3v3 and smaller).</div>
       <button class="btn primary" data-a="go">Find Match</button><button class="btn ghost" data-a="back">Back</button></div></div>`);
     this.bindSeg('size', (v) => { size = Number(v); });
     this.bindMode((m) => { this.queueMode = m; });
@@ -336,6 +344,7 @@ class App {
     this.show(`<div class="menu single"><div class="panel"><h2>Private Lobby <span class="sub">CODE <b style="color:#fff;font-size:18px">${l.code}</b></span></h2>
       <div class="row"><label>Game mode</label>${host ? this.modeSeg(l.mode ?? 'clash') : `<b>${(MODES[l.mode] ?? MODES.clash).name}</b>`}</div>
       <div class="row"><label>Team size</label>${host ? this.seg('size', [1, 2, 3, 4, 5], l.teamSize, ['1v1', '2v2', '3v3', '4v4', '5v5']) : `<b>${l.teamSize}v${l.teamSize}</b>`}</div>
+      <div class="row"><label>Map</label>${host ? this.mapSeg(l.map ?? 'random') : `<b>${l.map && l.map !== 'random' ? esc(MAPS[l.map].name) : 'RANDOM'}</b>`}</div>
       <div class="row"><label>Bot difficulty</label>${host ? this.seg('diff', DIFFS, l.botDifficulty, DIFFS.map((d) => DIFFICULTY[d].label)) : `<b>${l.botDifficulty.toUpperCase()}</b>`}</div>
       <div class="row"><label>Fill with bots</label>${host ? this.seg('fill', ['1', '0'], l.fillBots ? '1' : '0', ['ON', 'OFF']) : `<b>${l.fillBots ? 'ON' : 'OFF'}</b>`}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px"><table class="roster"><tr><td class="t0"><b>${TEAM_NAMES[0]}</b></td></tr>${teamRows(0)}</table><table class="roster"><tr><td class="t1"><b>${TEAM_NAMES[1]}</b></td></tr>${teamRows(1)}</table></div>
@@ -346,6 +355,7 @@ class App {
     this.bindSeg('size', (v) => this.net.send({ t: 'lobbyConfig', teamSize: Number(v) }));
     this.bindMode((m) => this.net.send({ t: 'lobbyConfig', mode: m }));
     this.bindSeg('diff', (v) => this.net.send({ t: 'lobbyConfig', botDifficulty: v as Difficulty }));
+    this.bindSeg('map', (v) => this.net.send({ t: 'lobbyConfig', map: v }));
     this.bindSeg('fill', (v) => this.net.send({ t: 'lobbyConfig', fillBots: v === '1' }));
     this.bindSeg('role', (v) => this.net.send({ t: 'lobbyRole', role: v === 'spectator' ? 'spectator' : (Number(v) as 0 | 1) }));
     this.on('[data-a=start]', () => this.net.send({ t: 'startLobby' }));
@@ -577,7 +587,7 @@ class App {
     } else if (m.t === 'matchStart') {
       this.queueStatus = null; this.lobby = null;
       if (this.driver) this.endMatch();
-      this.beginMatch(new NetDriver(this.net, m.info, this.world));
+      this.beginMatch(new NetDriver(this.net, m.info, this.worldFor(m.info.mapId)));
       if (m.reconnect) this.hud?.flash('RECONNECTED', 'CONTROL RETURNED FROM BOT SUBSTITUTE', 3);
     }
   }
@@ -587,8 +597,10 @@ class App {
     this.closeScreen();
     this.driver = d;
     this.resultShown = false;
+    const map = mapById(d.state.info.mapId);
+    if (this.view.map !== map) this.view.setMap(map);
     this.view.clearMatch();
-    this.hud = new Hud(this.ui, this.view, this.world, this.sfx);
+    this.hud = new Hud(this.ui, this.view, this.worldFor(map.id), this.sfx);
     this.hud.setKeyHints(this.input.lastDevice);
     this.view.reticle = this.progress.p.equip.reticle;
     this.input.slot = 0;

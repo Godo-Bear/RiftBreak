@@ -1,3 +1,4 @@
+import type { MapId } from '../map';
 import type { EAbility, GearId, Loadout, QAbility, WeaponId } from '../loadout';
 import type { ModeId } from '../modes';
 import type { Difficulty, Personality } from '../sim/types';
@@ -29,6 +30,8 @@ export interface MissionDef {
   briefing: string[];
   debrief: string;
   mode?: ModeId;
+  /** Arena the mission is fought in (default NEXUS-09). */
+  map?: MapId;
   allies: SquadMember[];
   enemies: SquadMember[];
   objective: Objective;
@@ -107,8 +110,8 @@ export const MISSIONS: MissionDef[] = [
     timeLimit: 420, par: 200, unlocks: ['bv12'], credits: 450, xp: 650,
   },
   {
-    id: '2-2', chapter: 2, index: 2, title: 'Close Quarters', location: 'North Chamber',
-    briefing: ['VARGA: The north chamber is all corners. Take the BV-12 and clear it.', 'VARGA: Six eliminations. Get close and make each shot count.'],
+    id: '2-2', chapter: 2, index: 2, title: 'Close Quarters', location: 'FOUNDRY · Casting Hall', map: 'foundry',
+    briefing: ['VARGA: Spectre fell back to the FOUNDRY smelting works. The casting hall is all corners - take the BV-12 and clear it.', 'VARGA: Six eliminations. Get close and make each shot count.'],
     debrief: 'Clear. Their quartermaster carried quick-release mag clamps - reloads and swaps are faster now.',
     allies: E('normal', 1), enemies: E('normal', 4, { loadout: { primary: 'rk9' } }), forced: { primary: 'bv12' }, objective: { kind: 'kills', count: 6 },
     timeLimit: 360, par: 180, unlocks: ['hands'], credits: 500, xp: 700,
@@ -121,8 +124,8 @@ export const MISSIONS: MissionDef[] = [
     lives: 3, timeLimit: 300, par: 150, unlocks: ['mine'], credits: 550, xp: 750,
   },
   {
-    id: '2-4', chapter: 2, index: 4, title: 'Tripwire', location: 'East Corridor',
-    briefing: ['VARGA: An assault squad is about to rush your position. They always take the same corridor.', 'VARGA: ARC MINE on Q. Two eliminations with mines.'],
+    id: '2-4', chapter: 2, index: 4, title: 'Tripwire', location: 'FOUNDRY · Furnace Row', map: 'foundry',
+    briefing: ['VARGA: An assault squad is coming down the FOUNDRY furnace rows. They always take the same corridor.', 'VARGA: ARC MINE on Q. Two eliminations with mines.'],
     debrief: 'The corridor is quiet. You recover a BX-3 Tribolt from the wreckage.',
     allies: E('normal', 1), enemies: E('normal', 4, { pers: 'assault' }), forced: { q: 'mine' }, objective: { kind: 'kills', count: 2, src: ['mine'], label: 'mine eliminations' },
     timeLimit: 360, par: 200, unlocks: ['bx3'], credits: 550, xp: 750,
@@ -143,8 +146,8 @@ export const MISSIONS: MissionDef[] = [
     timeLimit: 360, par: 160, unlocks: ['ls3'], credits: 650, xp: 850,
   },
   {
-    id: '3-2', chapter: 3, index: 2, title: 'Long Watch', location: 'Reactor Bridge',
-    briefing: ['VARGA: Spectre is moving reactor parts across the bridge. Overwatch from range.', 'VARGA: Five eliminations with the LS-3. Right-click for the scope.'],
+    id: '3-2', chapter: 3, index: 2, title: 'Long Watch', location: 'HELIX ARRAY · Sniper Decks', map: 'helix',
+    briefing: ['VARGA: Spectre is moving reactor parts through the HELIX ARRAY in orbit. Take a sniper deck and overwatch from range.', 'VARGA: Five eliminations with the LS-3. Right-click for the scope.'],
     debrief: 'Convoy stopped. A combat stim injector turns up in the cargo.',
     allies: E('normal', 2), enemies: E('normal', 4), forced: { primary: 'ls3' }, objective: { kind: 'kills', count: 5, src: ['ls3'], label: 'LS-3 eliminations' },
     timeLimit: 420, par: 220, unlocks: ['stim'], credits: 700, xp: 900,
@@ -180,8 +183,8 @@ export const MISSIONS: MissionDef[] = [
     timeLimit: 480, par: 240, unlocks: [], credits: 900, xp: 1200,
   },
   {
-    id: '4-2', chapter: 4, index: 2, title: 'Outnumbered', location: 'Vanguard Staging',
-    briefing: ['REYES: They found our staging area. Four of them. Two of us.', 'REYES: Hold on for ninety seconds - the evac lift is coming.'],
+    id: '4-2', chapter: 4, index: 2, title: 'Outnumbered', location: 'CRYO-7 · Vanguard Airlock', map: 'cryo7',
+    briefing: ['REYES: They found our fallback in the CRYO-7 vault airlock. Four of them. Two of us.', 'REYES: Hold on for ninety seconds - the evac lift is coming.'],
     debrief: 'The lift arrives scorched but working.',
     allies: E('hard', 1), enemies: E('normal', 4), objective: { kind: 'survive', seconds: 90 }, lives: 4,
     timeLimit: 100, par: 90, unlocks: [], credits: 1000, xp: 1300,
@@ -194,8 +197,8 @@ export const MISSIONS: MissionDef[] = [
     timeLimit: 420, par: 220, unlocks: [], credits: 1000, xp: 1300,
   },
   {
-    id: '4-4', chapter: 4, index: 4, title: 'Low Orbit', location: 'Whole facility',
-    briefing: ['REYES: The rift is bleeding gravity out of the facility. Everything is floating.', 'VARGA: Fight in it. Fifteen eliminations.'],
+    id: '4-4', chapter: 4, index: 4, title: 'Low Orbit', location: 'HELIX ARRAY · Open decks', map: 'helix',
+    briefing: ['REYES: The rift is bleeding gravity out across the HELIX ARRAY. Everything is floating - and it is a long way down.', 'VARGA: Fight in it. Fifteen eliminations.'],
     debrief: 'Gravity slams back to normal. The rift is getting stronger.',
     mode: 'lowgrav', allies: E('hard', 2), enemies: E('hard', 3), objective: { kind: 'teamScore', count: 15 },
     timeLimit: 480, par: 260, unlocks: [], credits: 1100, xp: 1400,
@@ -216,8 +219,8 @@ export const MISSIONS: MissionDef[] = [
     timeLimit: 480, par: 280, unlocks: [], credits: 1200, xp: 1600,
   },
   {
-    id: '5-2', chapter: 5, index: 2, title: 'Hunter-Killers', location: 'North Chamber',
-    briefing: ['VARGA: Kross has unleashed his hunter-killer team. Elite operators. No mistakes.', 'VARGA: Eight eliminations. Five lives.'],
+    id: '5-2', chapter: 5, index: 2, title: 'Hunter-Killers', location: 'CRYO-7 · Tank Halls', map: 'cryo7',
+    briefing: ['VARGA: Kross has unleashed his hunter-killer team in the CRYO-7 tank halls. Elite operators. No mistakes.', 'VARGA: Eight eliminations. Five lives.'],
     debrief: 'The hunters are broken. The path to the core is open.',
     allies: E('hard', 3), enemies: [...E('elite', 2), ...E('hard', 1)], objective: { kind: 'kills', count: 8 }, lives: 5,
     timeLimit: 480, par: 280, unlocks: [], credits: 1400, xp: 1800,

@@ -1,6 +1,7 @@
 import type { Difficulty } from '../sim/types';
 import type { ModeId } from '../modes';
-import { planFromAssignments, type MatchPlan } from './matchmaker';
+import { mapsForSize, planFromAssignments, type MatchPlan } from './matchmaker';
+import type { MapId } from '../map/index';
 
 export type LobbyRole = 0 | 1 | 'spectator';
 
@@ -13,6 +14,8 @@ export interface LobbyState {
   botDifficulty: Difficulty;
   fillBots: boolean;
   mode: ModeId;
+  /** Chosen map, or 'random' (picked when the match starts). */
+  map: MapId | 'random';
   members: LobbyMember[];
 }
 
@@ -26,7 +29,7 @@ export class Lobby {
   private botCounter = 0;
 
   constructor(code: string, host: string, hostName: string, teamSize = 2, botDifficulty: Difficulty = 'normal') {
-    this.state = { code, host, teamSize, botDifficulty, fillBots: true, mode: 'clash', members: [{ clientId: host, name: hostName, role: 0 }] };
+    this.state = { code, host, teamSize, botDifficulty, fillBots: true, mode: 'clash', map: 'random', members: [{ clientId: host, name: hostName, role: 0 }] };
   }
 
   join(clientId: string, name: string): string | null {
@@ -58,7 +61,7 @@ export class Lobby {
     return null;
   }
 
-  configure(clientId: string, cfg: { teamSize?: number; botDifficulty?: Difficulty; fillBots?: boolean; mode?: ModeId }): string | null {
+  configure(clientId: string, cfg: { teamSize?: number; botDifficulty?: Difficulty; fillBots?: boolean; mode?: ModeId; map?: MapId | 'random' }): string | null {
     if (clientId !== this.state.host) return 'Only the host can change settings';
     if (cfg.teamSize !== undefined) {
       const size = Math.max(1, Math.min(5, Math.floor(cfg.teamSize)));
@@ -68,6 +71,7 @@ export class Lobby {
     if (cfg.botDifficulty) this.state.botDifficulty = cfg.botDifficulty;
     if (cfg.fillBots !== undefined) this.state.fillBots = cfg.fillBots;
     if (cfg.mode) this.state.mode = cfg.mode;
+    if (cfg.map) this.state.map = cfg.map;
     return null;
   }
 
@@ -80,7 +84,9 @@ export class Lobby {
     if (!s.fillBots && players.length === 0) return 'Nobody is playing';
     const humans = players.map((m) => ({ clientId: m.clientId, name: m.name, team: m.role }));
     const spectators = s.members.filter((m) => m.role === 'spectator').map((m) => m.clientId);
-    return planFromAssignments(s.teamSize, humans, s.botDifficulty, true, spectators, () => this.botCounter++, s.fillBots, s.mode);
+    const pool = mapsForSize(s.teamSize);
+    const map = s.map === 'random' ? pool[Math.floor(Math.random() * pool.length)] : s.map;
+    return planFromAssignments(s.teamSize, humans, s.botDifficulty, true, spectators, () => this.botCounter++, s.fillBots, s.mode, map);
   }
 }
 
