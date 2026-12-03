@@ -13,6 +13,7 @@ src/
     match/             headless match factory, matchmaker, private lobbies
     net/protocol.ts    client/server messages, snapshots, input sanitising
   server/              authoritative Node server (Hub = transport-free core, MatchSession, ws wiring in main.ts)
+  worker/              Cloudflare entry: Worker (static assets + routing) and GameServer Durable Object hosting the Hub
   client/              Three.js renderer, HUD/menus, input (KB/M, gamepad, touch), offline + online drivers
 tools/                 simulate.ts (headless bot statistics), e2e-smoke.mjs (browser test)
 tests/                 vitest suites
@@ -56,3 +57,12 @@ and decision quality — **never** health, damage, ammo or cooldowns (`profiles.
 at once, otherwise after `fillDelay` (default 12 s, `FILL_DELAY` env) humans are split across teams and bots fill
 the rest. Private `Lobby`: host sets team size (1–5), bot difficulty and bot fill; members choose a team or spectate;
 everyone spectating gives a bot-only match. Offline practice runs the same code in the browser (`LocalDriver`).
+
+## Cloudflare hosting
+One Worker serves `dist/` through Workers Static Assets; only `/ws` and `/health` run Worker code
+(`run_worker_first`). Both are forwarded to a single `GameServer` Durable Object (`idFromName('global')`) so all
+players share one matchmaker. The object accepts standard WebSockets and runs the 30 Hz loop with `setInterval`
+while anyone is connected or a match is still running, then stops ticking so it can be evicted. State is in memory
+only: if the object is evicted or redeployed, running matches end (clients see a disconnect).
+Capacity is bounded by one Durable Object's single CPU thread; a 2v2 with bots costs ≈ 0.1 ms per tick, so dozens
+of concurrent matches fit, but sharding matches across objects is the next step for larger scale.

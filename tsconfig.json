@@ -14,5 +14,6 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["src", "tests", "tools"]
+  "include": ["src", "tests", "tools"],
+  "exclude": ["src/worker"]
 }

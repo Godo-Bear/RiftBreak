@@ -8,10 +8,16 @@ const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODUL
 
 const out = process.argv[2] ?? 'test-results';
 mkdirSync(out, { recursive: true });
+// E2E_URL=http://host:port tests an already running deployment (e.g. `wrangler dev --var FILL_DELAY:3`);
+// otherwise the Node server is started here.
 const PORT = 8811;
-const server = spawn('npx', ['tsx', 'src/server/main.ts', '--serve-client'], { env: { ...process.env, PORT: String(PORT), FILL_DELAY: '3' }, stdio: 'pipe', detached: true });
-const killServer = () => { try { process.kill(-server.pid, 'SIGTERM'); } catch { /* already gone */ } };
-await new Promise((r) => server.stdout.on('data', (d) => String(d).includes('listening') && r()));
+const BASE = process.env.E2E_URL ?? `http://localhost:${PORT}`;
+let killServer = () => {};
+if (!process.env.E2E_URL) {
+  const server = spawn('npx', ['tsx', 'src/server/main.ts', '--serve-client'], { env: { ...process.env, PORT: String(PORT), FILL_DELAY: '3' }, stdio: 'pipe', detached: true });
+  killServer = () => { try { process.kill(-server.pid, 'SIGTERM'); } catch { /* already gone */ } };
+  await new Promise((r) => server.stdout.on('data', (d) => String(d).includes('listening') && r()));
+}
 
 const results = [];
 const check = (name, ok, info = '') => { results.push({ name, ok, info }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${info ? ' - ' + info : ''}`); };
@@ -23,7 +29,7 @@ try {
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto(`http://localhost:${PORT}/`);
+  await page.goto(`${BASE}/`);
   await page.waitForSelector('[data-a=practice]');
   await page.waitForTimeout(800);
   await page.screenshot({ path: `${out}/01-menu.png` });

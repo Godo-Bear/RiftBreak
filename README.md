@@ -30,6 +30,27 @@ npm run dev
 Offline bot practice works without the server (Practice menu). Server env vars: `PORT` (8787),
 `FILL_DELAY` seconds before bots fill a quick match (12), `BOT_DIFFICULTY` for quick-match bots (normal).
 
+## Deploy to Cloudflare
+`wrangler.jsonc` deploys the whole game as one Worker: the built client is served as static assets and
+`/ws` + `/health` go to a Durable Object (`GameServer`, `src/worker/index.ts`) that runs the same
+matchmaking/match code as the Node server. `wrangler deploy` builds the client first automatically.
+
+From your machine (logs in to your Cloudflare account in the browser once):
+
+```bash
+npx wrangler login
+```
+
+```bash
+npm run deploy
+```
+
+Or connect the GitHub repo in the Cloudflare dashboard (Workers & Pages → Create → Import a repository):
+build command empty (or `npm run build`), deploy command `npx wrangler deploy`, root directory `/`.
+
+Test locally in the Workers runtime with `npm run cf:dev` (http://localhost:8787). Settings are the
+`vars` in `wrangler.jsonc` (`FILL_DELAY`, `BOT_DIFFICULTY`).
+
 ## Controls
 | Action | Keyboard / mouse | Gamepad (standard) |
 |---|---|---|

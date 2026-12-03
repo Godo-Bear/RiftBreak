@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import { Lobby, lobbyCode } from '../shared/match/lobby';
 import { Matchmaker, type MatchPlan, type MatchmakerOptions } from '../shared/match/matchmaker';
 import { NEXUS_09 } from '../shared/map/nexus09';
@@ -40,7 +39,7 @@ export class Hub {
   }
 
   connect(send: (m: ServerMsg) => void): Conn {
-    const c: Conn = { id: `c${++this.seq}`, name: 'Player', token: randomBytes(12).toString('hex'), send, greeted: false };
+    const c: Conn = { id: `c${++this.seq}`, name: 'Player', token: randomToken(), send, greeted: false };
     this.conns.set(c.id, c);
     return c;
   }
@@ -198,4 +197,10 @@ export class Hub {
 function cleanName(n: unknown): string {
   const s = String(n ?? '').replace(/[^\w\- .]/g, '').trim().slice(0, 16);
   return s || 'Player';
+}
+
+/** 96-bit random hex token (Web Crypto: works in Node 20+ and Cloudflare Workers). */
+function randomToken(): string {
+  const b = crypto.getRandomValues(new Uint8Array(12));
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 }

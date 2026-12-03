@@ -6,6 +6,7 @@
 | `npm run typecheck` | TypeScript over src, tests, tools |
 | `npm run sim -- 2 elite easy 240 1` | headless bot match with per-bot statistics |
 | `npm run build && NODE_PATH=$(npm root -g) npm run e2e -- <outDir>` | headless-Chromium smoke test against a real server (needs Playwright) |
+| `npx wrangler dev --port 8820 --var FILL_DELAY:3` then `E2E_URL=http://127.0.0.1:8820 NODE_PATH=$(npm root -g) npm run e2e -- <outDir>` | same smoke test against the Cloudflare Worker + Durable Object in the local Workers runtime |
 
 ## Automated suites
 * `tests/bots.test.ts` — full bot-vs-bot matches checked every tick: no friendly damage, no shots through walls,
