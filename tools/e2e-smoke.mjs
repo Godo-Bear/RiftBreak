@@ -99,11 +99,47 @@ try {
   await page.waitForTimeout(5000);
   await page.screenshot({ path: `${out}/04-spectate.png` });
 
-  // ---- online quick match against the real server (bots fill after FILL_DELAY)
+  // ---- story campaign: mission 1-1 from the campaign screen to the debrief
   await page.keyboard.press('Escape');
   await page.evaluate(() => window.riftbreak.paused || window.riftbreak.togglePause());
   await page.waitForSelector('[data-a=leave]');
   await page.click('[data-a=leave]');
+  await page.click('[data-a=story]');
+  await page.waitForSelector('[data-mission="1-1"]');
+  const locked = await page.evaluate(() => document.querySelector('[data-mission="1-2"]').classList.contains('locked'));
+  check('campaign: mission 1-2 locked until 1-1 is cleared', locked);
+  await page.screenshot({ path: `${out}/04b-campaign.png` });
+  await page.click('[data-mission="1-1"]');
+  await page.waitForSelector('[data-a=deploy]');
+  await page.screenshot({ path: `${out}/04c-briefing.png` });
+  await page.click('[data-a=sload]');
+  const storyLock = await page.evaluate(() => ({ ls3: document.querySelector('[data-pick="primary:ls3"]').classList.contains('locked'), vk7: document.querySelector('[data-pick="primary:vk7"]').classList.contains('locked') }));
+  check('campaign loadout: LS-3 story-locked, VK-7 available', storyLock.ls3 && !storyLock.vk7, JSON.stringify(storyLock));
+  await page.click('[data-a=done]');
+  await page.click('[data-a=deploy]');
+  await page.waitForSelector('[data-a=ready]', { timeout: 30000 });
+  await page.click('[data-a=ready]');
+  await page.waitForFunction(() => window.riftbreak?.driver?.state?.phase === 'live', null, { timeout: 30000 });
+  const sroster = await page.evaluate(() => { const d = window.riftbreak.driver; return { t0: d.game.players.filter((p) => p.team === 0).length, t1: d.game.players.filter((p) => p.team === 1).length, obj: !!document.querySelector('.objective') }; });
+  check('mission 1-1: you vs 2 hostiles with an objective panel', sroster.t0 === 1 && sroster.t1 === 2 && sroster.obj, JSON.stringify(sroster));
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: `${out}/04d-mission.png` });
+  // complete the objective quickly: eliminate hostiles as the player (same code path as a real kill)
+  await page.evaluate(async () => {
+    const d = window.riftbreak.driver;
+    for (let i = 0; i < 200 && !d.mission.progress.done; i++) {
+      const t = d.game.players.find((p) => p.team === 1 && p.alive);
+      if (t) { t.spawnProtect = 0; d.game.damage(t, 999, d.localId, false, 'vk7'); d.mission.step(0); }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  });
+  await page.waitForSelector('[data-a=campaign]', { timeout: 15000 });
+  const deb = await page.evaluate(() => ({ text: document.querySelector('.debrief h2')?.textContent, unl: document.querySelector('.unlocked')?.textContent, prog: JSON.parse(localStorage.getItem('rb_profile')).story }));
+  check('mission complete debrief unlocks the P4 for the campaign', /COMPLETE/.test(deb.text ?? '') && /P4/.test(deb.unl ?? '') && deb.prog['1-1'] > 0, JSON.stringify(deb));
+  await page.screenshot({ path: `${out}/04e-debrief.png` });
+  await page.click('[data-a=menu]');
+
+  // ---- online quick match against the real server (bots fill after FILL_DELAY)
   await page.click('[data-a=quick]');
   await page.click('[data-a=go]');
   await page.waitForSelector('#sbody');

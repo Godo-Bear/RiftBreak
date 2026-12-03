@@ -129,15 +129,23 @@ export function buildOperator(team: number, armor = 0): CharacterRig {
 }
 
 /** Swap the gun an operator is holding (third person). */
+/** Third-person weapon models, built once per weapon / skin / team and shared (cloned) by every rig. */
+const rigWeapons = new Map<string, THREE.Group>();
 export function setRigWeapon(rig: CharacterRig, id: WeaponId, skin: number) {
   const key = `${id}:${skin}`;
   if (rig.weaponKey === key) return;
   rig.weaponKey = key;
   rig.rifle.clear();
-  const w = buildWeapon(id, { teamGlow: teamGlow(rig.team), skin });
-  if (id === 'knife') { w.group.position.set(0.02, -0.03, 0.2); w.group.rotation.x = -0.4; }
-  if (id === 'p4') w.group.position.set(-0.04, 0.02, 0.12);
-  rig.rifle.add(w.group);
+  const ck = `${key}:${rig.team}`;
+  let proto = rigWeapons.get(ck);
+  if (!proto) {
+    proto = buildWeapon(id, { teamGlow: teamGlow(rig.team), skin }).group;
+    if (id === 'knife') { proto.position.set(0.02, -0.03, 0.2); proto.rotation.x = -0.4; }
+    if (id === 'p4') proto.position.set(-0.04, 0.02, 0.12);
+    rigWeapons.set(ck, proto);
+  }
+  // clone() shares geometry and materials: no new GPU buffers or shaders per swap
+  rig.rifle.add(proto.clone());
 }
 
 /** Procedural animation: walk cycle, aim pitch, sprint lean, death collapse. */
@@ -205,6 +213,8 @@ export function buildViewModel(o: ViewModelOpts, glowTex: THREE.Texture, withLig
   weapon.muzzle.add(flash);
   if (o.weapon === 'knife') flash.visible = false;
   let flashLight: THREE.PointLight | null = null;
-  if (withLight && o.weapon !== 'knife') { flashLight = new THREE.PointLight(0xffc080, 0, 6, 2); weapon.muzzle.add(flashLight); }
+  // the knife gets an (unused) light too: swapping weapons must never change the light count,
+  // because that recompiles every viewmodel shader
+  if (withLight) { flashLight = new THREE.PointLight(0xffc080, 0, 6, 2); weapon.muzzle.add(flashLight); }
   return { root, rifle, weapon, id: o.weapon, mag: weapon.mag, muzzle: weapon.muzzle, flash, flashLight };
 }

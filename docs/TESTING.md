@@ -24,6 +24,9 @@
 * `tests/modes.test.ts` — 30 s loadout phase (waits for humans, skips when all ready, frozen players, loadout applied
   immediately), Arsenal Run ladder + knife win + time-out tiebreak, Low-G jump height, Overcharge cooldowns,
   cosmetic encoding (visual only), mode-separated matchmaking queues and lobby mode selection.
+* `tests/story.test.ts` — campaign data (25 missions, squad sizes, zones, boss targets, every item unlocked exactly
+  once and before any mission requires it), mission runner (kill source / target filters, lives, survive, hold only
+  while uncontested, team score), difficulty shift, campaign-only unlocks vs everything-unlocked multiplayer loadouts.
 * `tests/world.test.ts` — map symmetry, levels present, raycasts, nav reachability (enemy spawn, walkway, pit and back),
   a character physically walking up the ramps to the walkway, nav nodes clear of geometry.
 
@@ -34,4 +37,9 @@
   sees) say nothing about real GPUs. The smoke test also covers the loadout overlay, READY, weapon swap (key 2) and the
   server applying an online loadout choice.
 * `npx tsx tools/modes-check.ts [mode]` runs every mode bot-vs-bot to completion and prints how each ended.
+* `npx tsx tools/story-check.ts [missionId] [stand-in difficulty] [enemy shift]` plays every mission with a bot standing
+  in for the player. A bot does not chase objectives (zones, specific weapons) the way a person does, so this only shows
+  that objectives are reachable and roughly how hard each mission is; it is not a human playtest.
+* The smoke test also plays story mission 1-1 from the campaign screen to the debrief (locks, campaign loadout limits,
+  objective panel, P4 unlock).
 * Not tested: real mobile devices, physical gamepads, real network latency/packet loss, more than a few concurrent matches.

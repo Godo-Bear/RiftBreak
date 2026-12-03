@@ -6,6 +6,7 @@ import { BotBrain } from './bot';
 import { MapKnowledge } from './mapKnowledge';
 import { TeamBrain } from './teamBrain';
 import { botLoadout } from './profiles';
+import type { Loadout } from '../loadout';
 
 /**
  * Runs the AI for every bot-controlled slot in a Game. Only the authority
@@ -23,6 +24,9 @@ export class BotManager {
   aiMs = 0;
   ticks = 0;
 
+  /** Per-bot loadout overrides (campaign squads); merged over the bot's own pick. */
+  readonly loadoutOverrides = new Map<number, Partial<Loadout>>();
+
   constructor(private game: Game, seed = 7, mk?: MapKnowledge) {
     this.mk = mk ?? new MapKnowledge(game.nav);
     this.rng = new Rng(seed);
@@ -32,7 +36,7 @@ export class BotManager {
   sync() {
     for (const p of this.game.players) {
       // bot slots choose a loadout once (a bot substituting for a human keeps the human's loadout)
-      if (p.isBotSlot && !this.equipped.has(p.id)) { this.equipped.add(p.id); this.game.setLoadout(p.id, botLoadout(p.personality, this.rng));
+      if (p.isBotSlot && !this.equipped.has(p.id)) { this.equipped.add(p.id); this.game.setLoadout(p.id, { ...botLoadout(p.personality, this.rng), ...this.loadoutOverrides.get(p.id) });
         // visual variety only; derived from the id so it never disturbs the AI's random stream
         this.game.setCosmetic(p.id, encodeCosmetic((p.id * 5) % 7, (p.id * 3) % 7));
       }

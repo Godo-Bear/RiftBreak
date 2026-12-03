@@ -28,7 +28,7 @@ export class TeamClash {
   scores: [number, number] = [0, 0];
   /** 0 / 1 = winning team, -1 = draw, null while running. */
   winner: number | null = null;
-  endReason: 'score' | 'time' | 'forfeit' | 'arsenal' | null = null;
+  endReason: 'score' | 'time' | 'forfeit' | 'arsenal' | 'mission' | null = null;
 
   constructor(readonly cfg: TeamClashConfig) {
     this.timeLeft = cfg.timeLimit;
@@ -69,7 +69,7 @@ export class TeamClash {
     return false;
   }
 
-  end(winner: number, reason: 'score' | 'time' | 'forfeit' | 'arsenal') {
+  end(winner: number, reason: 'score' | 'time' | 'forfeit' | 'arsenal' | 'mission') {
     if (this.phase === 'ended') return;
     this.phase = 'ended';
     this.winner = winner;

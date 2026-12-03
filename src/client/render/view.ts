@@ -8,7 +8,7 @@ import { World } from '../../shared/world/world';
 import { PLAYER, POWERS } from '../../shared/config';
 import { reloadTime, weaponIn, WEAPONS, type WeaponId } from '../../shared/loadout';
 import { decodeCosmetic } from '../../shared/cosmetics';
-import type { MapDef } from '../../shared/map/types';
+import type { MapDef, ZoneDef } from '../../shared/map/types';
 import { v3, type Vec3 } from '../../shared/math';
 import type { MatchDriver, ViewPlayer } from '../state';
 import { Effects } from './effects';
@@ -66,7 +66,8 @@ export class SceneView {
 
   constructor(canvas: HTMLCanvasElement, readonly map: MapDef, readonly quality: Quality) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality !== 'low', powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, quality === 'high' ? 2 : quality === 'medium' ? 1.5 : 1));
+    this.maxRatio = this.ratio = Math.min(devicePixelRatio, quality === 'high' ? 2 : quality === 'medium' ? 1.5 : 1);
+    this.renderer.setPixelRatio(this.ratio);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
@@ -140,13 +141,17 @@ export class SceneView {
     return a;
   }
 
+  private vmCache = new Map<string, ViewModel>();
   private ensureViewModel(me: ViewPlayer) {
     const weapon = weaponIn(me.loadout, me.slot);
     const c = decodeCosmetic(me.cosmetic);
     const key = `${me.team}:${weapon}:${c.skin}:${c.armor}:${this.reticle}`;
     if (this.vm && this.vmKey === key) return;
     if (this.vm) this.viewCam.remove(this.vm.root);
-    this.vm = buildViewModel({ team: me.team, weapon, skin: c.skin, armor: c.armor, reticle: this.reticle }, this.glow, this.quality === 'high');
+    // keep built viewmodels: swapping weapons must not rebuild (and leak) a gun every time
+    let vm = this.vmCache.get(key);
+    if (!vm) { vm = buildViewModel({ team: me.team, weapon, skin: c.skin, armor: c.armor, reticle: this.reticle }, this.glow, this.quality === 'high'); this.vmCache.set(key, vm); }
+    this.vm = vm;
     this.vmKey = key;
     this.viewCam.add(this.vm.root);
   }
@@ -328,6 +333,23 @@ export class SceneView {
     if (vm.flashLight) vm.flashLight.intensity = on ? 8 : 0;
   }
 
+  // ---- adaptive resolution: weak GPUs drop render resolution instead of frame rate
+  private maxRatio = 1;
+  private ratio = 1;
+  private frameAcc = 0; private frameN = 0;
+  /** Feed real frame times; every ~2 s the render resolution steps down when below ~50 fps and back up above ~58. */
+  adaptResolution(dt: number) {
+    this.frameAcc += dt; this.frameN++;
+    if (this.frameAcc < 2) return;
+    const fps = this.frameN / this.frameAcc;
+    this.frameAcc = 0; this.frameN = 0;
+    const min = Math.min(0.6, this.maxRatio);
+    let r = this.ratio;
+    if (fps < 50 && r > min) r = Math.max(min, r - 0.15);
+    else if (fps > 58 && r < this.maxRatio) r = Math.min(this.maxRatio, r + 0.1);
+    if (r !== this.ratio) { this.ratio = r; this.renderer.setPixelRatio(r); this.composer?.setPixelRatio(r); this.resize(); }
+  }
+
   private draw(withViewModel: boolean) {
     if (this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera);
     if (withViewModel && this.vm) {
@@ -358,7 +380,33 @@ export class SceneView {
     return true;
   }
 
+  private zoneMark: THREE.Group | null = null;
+  /** Campaign hold objective: a glowing translucent fence around the zone (null removes it). */
+  setZone(z: ZoneDef | null, color = 0xffd34d) {
+    if (this.zoneMark) { this.scene.remove(this.zoneMark); this.zoneMark.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } }); this.zoneMark = null; }
+    if (!z) return;
+    const g = new THREE.Group();
+    const w = z.max[0] - z.min[0], d = z.max[1] - z.min[1], h = 1.6; // a knee-to-chest band, not a wall
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+    const cx = (z.min[0] + z.max[0]) / 2, cz = (z.min[1] + z.max[1]) / 2, cy = z.yMin + 0.6 + h / 2;
+    for (const [len, x, zz, rot] of [[w, cx, z.min[1], 0], [w, cx, z.max[1], 0], [d, z.min[0], cz, Math.PI / 2], [d, z.max[0], cz, Math.PI / 2]] as const) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(len, h), mat.clone());
+      m.position.set(x, cy, zz); m.rotation.y = rot; g.add(m);
+    }
+    g.userData.zone = true;
+    this.zoneMark = g;
+    this.scene.add(g);
+  }
+  /** Pulse / recolour the zone fence: 'capturing' (gold), 'contested' (red) or idle (dim). */
+  zoneState(state: 'idle' | 'capturing' | 'contested', t: number) {
+    if (!this.zoneMark) return;
+    const col = state === 'contested' ? 0xff4a4a : 0xffd34d;
+    const op = state === 'idle' ? 0.06 : 0.09 + 0.05 * Math.sin(t * 6);
+    for (const c of this.zoneMark.children) { const m = (c as THREE.Mesh).material as THREE.MeshBasicMaterial; m.color.setHex(col); m.opacity = op; }
+  }
+
   clearMatch() {
+    this.setZone(null);
     for (const av of this.avatars.values()) this.scene.remove(av.rig.root);
     this.avatars.clear();
     this.effects.clear();

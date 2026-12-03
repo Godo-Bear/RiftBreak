@@ -16,7 +16,9 @@ import { SceneView, type Quality } from './render/view';
 import type { MatchDriver } from './state';
 import { Hud, composition, scoreboardHtml } from './ui/hud';
 import { ICONS } from './ui/icons';
-import { PASS, PASS_ONLY, PASS_TIERS, Progress, rewardLabel, XP_PER_TIER, type CosmeticKind } from './progress';
+import { PASS, PASS_ONLY, PASS_TIERS, Progress, rewardLabel, STORY_ONLY, XP_PER_TIER, type CosmeticKind } from './progress';
+import { CHAPTERS, MISSIONS, objectiveText, STORY_DIFFICULTY, type MissionDef, type StoryDifficulty, type UnlockId } from '../shared/story/campaign';
+import { missionZone } from '../shared/story/mission';
 import { ABILITY_INFO, E_ABILITIES, GEAR, GEAR_IDS, PRIMARY_IDS, Q_ABILITIES, WEAPONS, WEAPON_IDS, canFuse, type Loadout, type WeaponId } from '../shared/loadout';
 import { ARMORS, RETICLES, SKINS } from '../shared/cosmetics';
 import { MODES, MODE_IDS, type ModeId } from '../shared/modes';
@@ -32,6 +34,17 @@ function loadSettings(): Settings {
 }
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const DIFFS: Difficulty[] = ['easy', 'normal', 'hard', 'elite'];
+/** Display name for a weapon, power, gear or campaign cosmetic id. */
+function itemName(id: string): string {
+  if (id in WEAPONS) return WEAPONS[id as WeaponId].name;
+  if (id in ABILITY_INFO) return ABILITY_INFO[id as keyof typeof ABILITY_INFO].name;
+  if (id in GEAR) return GEAR[id as keyof typeof GEAR].name;
+  if (id === 'armor:warden') return 'Warden armour';
+  if (id === 'skin:relic') return 'Relic weapon skin';
+  return id;
+}
+/** Which mission unlocks an item in the campaign. */
+const storyUnlockMission = (id: string) => MISSIONS.find((m) => m.unlocks.includes(id as UnlockId))?.id;
 
 class App {
   readonly ui = document.getElementById('ui')!;
@@ -41,6 +54,9 @@ class App {
   /** The pre-match loadout overlay is open (players are frozen at spawn meanwhile). */
   private loadoutOpen = false;
   private queueMode: ModeId = 'clash';
+  /** Mission shown in the briefing screen (and its loadout screen). */
+  briefing: MissionDef | null = null;
+  private objEl: HTMLElement | null = null;
   view: SceneView;
   world = new World(NEXUS_09);
   nav: NavGrid | null = null;
@@ -53,6 +69,7 @@ class App {
   paused = false;
   practiceOpts: PracticeOptions | null = null;
   private last = performance.now();
+  private prevFrame = performance.now();
   private queueStatus: QueueStatus | null = null;
   private lobby: LobbyState | null = null;
   private padPrev: boolean[] = [];
@@ -112,10 +129,11 @@ class App {
     this.input.enabled = false; this.input.unlock();
     this.show(`<div class="menu">
       <div class="brand"><h1 class="logo">RIFTBREAK</h1><div class="tag">Fuse your powers · Break the rift</div>
-        <div class="brief">NEXUS-09 · classified rift research facility. Pick two weapons and two powers - combine <b style="color:#7fe3ff">VOLT</b> and <b style="color:#c58bff">GRAVITY</b> into a <b style="color:#ffd34d">STORM WELL</b>. Four modes, online or offline against tactical AI operators. Earn credits to buy guns and cosmetics, and climb the free Rift Pass.</div></div>
+        <div class="brief">NEXUS-09 · classified rift research facility. Pick two weapons and two powers - combine <b style="color:#7fe3ff">VOLT</b> and <b style="color:#c58bff">GRAVITY</b> into a <b style="color:#ffd34d">STORM WELL</b>. Fight through the 25-mission story campaign to unlock your arsenal, or jump into multiplayer with every weapon and power available. Earn credits for cosmetics and climb the free Rift Pass.</div></div>
       <div class="panel"><h2>Deploy <span class="sub">TIER ${this.progress.tier}/${PASS_TIERS} · <span class="credits">${this.progress.p.credits} CR</span></span></h2>
         <div class="row"><label>Callsign</label><input type="text" id="name" maxlength="16" value="${esc(this.settings.name)}"></div>
-        <button class="btn primary" data-a="quick">Quick Match <small>ONLINE · BOTS FILL EMPTY SLOTS</small></button>
+        <button class="btn primary" data-a="story">Story Campaign <small>${this.storyProgressLabel()}</small></button>
+        <button class="btn primary" data-a="quick">Quick Match <small>ONLINE · EVERYTHING UNLOCKED · BOTS FILL SLOTS</small></button>
         <button class="btn" data-a="practice">Practice vs Bots <small>OFFLINE · NO CONNECTION</small></button>
         <button class="btn" data-a="private">Private Match <small>LOBBY CODE · BOT DIFFICULTY</small></button>
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 8px">
@@ -126,14 +144,94 @@ class App {
       </div></div>`);
     const name = this.screen!.querySelector('#name') as HTMLInputElement;
     name.addEventListener('change', () => { this.settings.name = name.value.trim().slice(0, 16) || DEFAULTS.name; this.save(); });
+    this.on('[data-a=story]', () => this.campaignScreen());
     this.on('[data-a=quick]', () => this.quickMatchMenu());
     this.on('[data-a=practice]', () => this.practiceMenu());
     this.on('[data-a=private]', () => this.privateMenu());
     this.on('[data-a=settings]', () => this.settingsMenu(() => this.mainMenu()));
     this.on('[data-a=controls]', () => this.controlsMenu(() => this.mainMenu()));
     this.on('[data-a=loadout]', () => this.loadoutScreen('menu'));
-    this.on('[data-a=shop]', () => this.shopScreen('weapon'));
+    this.on('[data-a=shop]', () => this.shopScreen('skin'));
     this.on('[data-a=pass]', () => this.passScreen());
+  }
+
+  // ------------------------------------------------------------------ story campaign
+  private storyProgressLabel() {
+    const done = MISSIONS.filter((m) => this.progress.cleared(m.id)).length;
+    return done === 0 ? 'OFFLINE · 5 CHAPTERS · 25 MISSIONS' : done === MISSIONS.length ? `COMPLETE · ${this.progress.storyStars}/${MISSIONS.length * 3} STARS` : `${done}/${MISSIONS.length} MISSIONS · ${this.progress.storyStars} STARS`;
+  }
+
+  campaignScreen(msg = '') {
+    const pr = this.progress;
+    const stars = (n: number) => `<span class="stars">${'★'.repeat(n)}<i>${'★'.repeat(3 - n)}</i></span>`;
+    const chapters = CHAPTERS.map((c) => {
+      const ms = MISSIONS.filter((m) => m.chapter === c.n);
+      const open = pr.missionOpen(ms[0]);
+      return `<div class="chapter ${open ? '' : 'locked'}"><h3>CHAPTER ${c.n} · ${c.title}</h3><div class="note">${open ? esc(c.blurb) : 'Clear the previous chapter to continue the story.'}</div>
+        <div class="cards">${ms.map((m) => {
+          const ok = pr.missionOpen(m), got = pr.p.story[m.id] ?? 0;
+          return `<button class="card mission ${got ? 'on' : ''} ${ok ? '' : 'locked'}" data-mission="${m.id}" ${ok ? '' : 'data-price="LOCKED"'}><b>${m.id} ${esc(m.title)}</b><span>${esc(objectiveText(m.objective))}</span>${got ? stars(got) : ok ? '<span class="new">NEW</span>' : ''}</button>`;
+        }).join('')}</div></div>`;
+    }).join('');
+    const unl = pr.storyUnlocks;
+    this.show(`<div class="loadout panel campaign"><div class="head"><h2>Story Campaign <span class="sub">SIGNAL FROM NEXUS-09 · ${pr.storyStars}/${MISSIONS.length * 3} STARS</span></h2><span class="credits">${pr.p.credits} CR</span></div>
+      <div class="note">Guns, powers and gear unlock as you clear missions (${unl.size}/22 unlocked). Multiplayer always has everything. Stars: clear the mission · die at most once · finish within par time.</div>
+      <div class="row"><label>Difficulty</label>${this.seg('sdiff', Object.keys(STORY_DIFFICULTY), pr.p.storyDiff, Object.values(STORY_DIFFICULTY).map((d) => d.name.toUpperCase()))}</div>
+      <div class="note" id="sdesc">${STORY_DIFFICULTY[pr.p.storyDiff].blurb}</div>
+      ${chapters}<div class="err">${esc(msg)}</div>
+      <button class="btn ghost" data-a="back">Back</button></div>`);
+    this.bindSeg('sdiff', (v) => { pr.setStoryDiff(v as StoryDifficulty); (this.screen!.querySelector('#sdesc') as HTMLElement).textContent = STORY_DIFFICULTY[v as StoryDifficulty].blurb; });
+    this.screen!.querySelectorAll<HTMLElement>('[data-mission]').forEach((b) => b.addEventListener('click', () => {
+      const m = MISSIONS.find((x) => x.id === b.dataset.mission)!;
+      if (!pr.missionOpen(m)) { this.sfx.denied(); this.campaignScreen(`Clear mission ${MISSIONS[MISSIONS.indexOf(m) - 1].id} first.`); return; }
+      this.sfx.ui(); this.briefingScreen(m);
+    }));
+    this.on('[data-a=back]', () => this.mainMenu());
+  }
+
+  briefingScreen(m: MissionDef) {
+    this.briefing = m;
+    const pr = this.progress, l = pr.storyLoadoutFor(m), c = CHAPTERS[m.chapter - 1];
+    const lines = m.briefing.map((t) => { const i = t.indexOf(':'); return i > 0 && i < 18 ? `<p><b>${esc(t.slice(0, i))}</b>${esc(t.slice(i))}</p>` : `<p>${esc(t)}</p>`; }).join('');
+    const squad = `YOU${m.allies.length ? ` + ${m.allies.length} ALL${m.allies.length === 1 ? 'Y' : 'IES'}` : ''} vs ${m.enemies.length} ${m.enemies.some((e) => e.name) ? `(${m.enemies.filter((e) => e.name).map((e) => esc(e.name!.toUpperCase())).join(', ')})` : 'HOSTILES'}`;
+    const rewards = m.unlocks.length ? m.unlocks.map((u) => esc(itemName(u))).join(' · ') : 'Story progress';
+    const cleared = pr.cleared(m.id);
+    this.show(`<div class="menu single" style="width:min(720px,96vw)"><div class="panel briefing">
+      <h2>${m.id} · ${esc(m.title.toUpperCase())} <span class="sub">CHAPTER ${c.n} · ${c.title}</span></h2>
+      <div class="note">${esc(m.location)}${m.mode && m.mode !== 'clash' ? ` · ${MODES[m.mode].name.toUpperCase()} RULES` : ''} · ${squad}</div>
+      <div class="radio">${lines}</div>
+      <div class="obj"><b>OBJECTIVE</b> ${esc(objectiveText(m.objective))}${m.lives ? ` · <b>${m.lives} LIVES</b>` : ''} · time limit ${Math.floor(m.timeLimit / 60)}:${String(m.timeLimit % 60).padStart(2, '0')} · par ${m.par}s</div>
+      <div class="note">Loadout: <b style="color:#fff">${WEAPONS[l.primary].short} / ${WEAPONS[l.secondary].short} · ${ABILITY_INFO[l.q].name} · ${ABILITY_INFO[l.e].name} · ${GEAR[l.gear].name}</b>${m.forced ? ' (mission kit applied)' : ''}</div>
+      <div class="note">${cleared ? `Best: ${'★'.repeat(pr.p.story[m.id])} · replay reward 25%` : `First clear: <span class="credits">${m.credits} CR</span> · ${m.xp} XP · unlocks <b style="color:#ffd34d">${rewards}</b>`}</div>
+      <button class="btn primary" data-a="deploy">Deploy <small>${STORY_DIFFICULTY[pr.p.storyDiff].name.toUpperCase()} DIFFICULTY</small></button>
+      <button class="btn" data-a="sload">Loadout</button>
+      <button class="btn ghost" data-a="back">Back</button></div></div>`);
+    this.on('[data-a=deploy]', () => this.startMission(m));
+    this.on('[data-a=sload]', () => this.loadoutScreen('story'));
+    this.on('[data-a=back]', () => this.campaignScreen());
+  }
+
+  private startMission(m: MissionDef) {
+    const o: PracticeOptions = {
+      teamSize: 1, difficulty: 'normal', role: 'play', playerName: this.settings.name, mission: m,
+      loadout: this.progress.storyLoadoutFor(m), cosmetic: this.progress.cosmeticCode, storyShift: STORY_DIFFICULTY[this.progress.p.storyDiff].shift,
+    };
+    this.startPractice(o); // not stored as practiceOpts: Practice keeps its own settings
+  }
+
+  /** Mission objective panel (top left) - progress, lives and zone state. */
+  private updateObjective(d: MatchDriver) {
+    const run = d instanceof LocalDriver ? d.mission : null;
+    if (!run) { this.objEl?.remove(); this.objEl = null; return; }
+    if (!this.objEl) { this.objEl = document.createElement('div'); this.objEl.className = 'objective'; this.ui.appendChild(this.objEl); }
+    const p = run.progress, m = run.mission, o = m.objective;
+    const val = o.kind === 'survive' || o.kind === 'hold' ? `${Math.floor(p.value)}s / ${p.goal}s` : o.kind === 'arsenal' ? '' : `${p.value} / ${p.goal}`;
+    const zone = o.kind === 'hold' ? `<div class="zs ${p.zoneState}">${p.zoneState === 'capturing' ? 'HOLDING ZONE' : p.zoneState === 'contested' ? 'ZONE CONTESTED - CLEAR IT' : 'ENTER THE ZONE (GOLD FENCE)'}</div>` : '';
+    const html = `<div class="t">${m.id} ${esc(m.title.toUpperCase())}</div><div>${esc(objectiveText(o))}</div>
+      ${o.kind !== 'arsenal' ? `<div class="pb"><i style="width:${Math.round(Math.min(1, p.value / p.goal) * 100)}%"></i></div><div class="v">${val}</div>` : ''}${zone}
+      ${p.lives !== null ? `<div class="lives">LIVES ${'◆'.repeat(Math.max(0, p.lives - p.deaths))}<i>${'◆'.repeat(Math.min(p.lives, p.deaths))}</i></div>` : ''}`;
+    if (this.objEl.innerHTML !== html) this.objEl.innerHTML = html;
+    this.view.zoneState(p.zoneState, performance.now() / 1000);
   }
 
   practiceMenu() {
@@ -264,70 +362,81 @@ class App {
   }
 
   // ------------------------------------------------------------------ loadout
+  /** The campaign mission the loadout screen is for: the briefing's mission or the running story match. */
+  private storyMission(ctx: string): MissionDef | null {
+    if (ctx === 'story') return this.briefing;
+    return this.driver instanceof LocalDriver ? this.driver.mission?.mission ?? null : null;
+  }
+
   /**
    * Choose primary + secondary weapons, Q and E powers and gear.
-   * 'match' = the pre-match countdown overlay, 'pause' = change for the next respawn, 'menu' = saved default.
+   * 'match' = the pre-match countdown overlay, 'pause' = change for the next respawn, 'menu' = saved default,
+   * 'story' = campaign loadout from a mission briefing.
+   * Multiplayer and practice offer everything; the campaign only offers what the story has unlocked,
+   * and a mission can fix parts of the loadout.
    */
-  loadoutScreen(ctx: 'menu' | 'pause' | 'match', focus?: WeaponId, msg = '') {
+  loadoutScreen(ctx: 'menu' | 'pause' | 'match' | 'story', focus?: WeaponId, msg = '') {
     const pr = this.progress;
-    const l: Loadout = pr.loadout;
+    const mission = this.storyMission(ctx);
+    const unlocks = mission ? pr.storyUnlocks : null;
+    const l: Loadout = mission ? pr.storyLoadoutFor(mission) : pr.loadout;
     focus ??= l.primary;
     const d = this.driver;
-    const arsenal = d?.state.info.cfg.mode === 'arsenal';
-    const card = (key: string, on: boolean, title: string, sub: string, locked = false, price = 0) =>
-      `<button class="card ${on ? 'on' : ''} ${locked ? 'locked' : ''}" data-pick="${key}" ${locked ? `data-price="${price} CR"` : ''}><b>${title}</b><span>${sub}</span></button>`;
-    const wcard = (slot: 'primary' | 'secondary', w: WeaponId) => {
-      const W = WEAPONS[w];
-      return card(`${slot}:${w}`, l[slot] === w, W.short, W.role, !pr.owns('weapon', w), W.price);
+    const arsenal = (mission?.mode ?? d?.state.info.cfg.mode) === 'arsenal';
+    // why an option cannot be picked right now ('' = available)
+    const lockOf = (slot: keyof Loadout, id: string): string => {
+      if (mission?.forced?.[slot] && mission.forced[slot] !== id) return 'MISSION KIT';
+      if (unlocks && !unlocks.has(id as UnlockId)) return 'STORY LOCKED';
+      return '';
     };
+    const card = (slot: keyof Loadout, id: string, title: string, sub: string) => {
+      const lock = lockOf(slot, id);
+      return `<button class="card ${l[slot] === id ? 'on' : ''} ${lock ? 'locked' : ''}" data-pick="${slot}:${id}" ${lock ? `data-price="${lock}"` : ''}><b>${title}</b><span>${sub}</span></button>`;
+    };
+    const wcard = (slot: 'primary' | 'secondary', w: WeaponId) => card(slot, w, WEAPONS[w].short, WEAPONS[w].role);
     const W = WEAPONS[focus];
     const bar = (label: string, v: number) => `<span>${label}</span><div class="bar"><i style="width:${Math.round(Math.max(0.04, Math.min(1, v)) * 100)}%"></i></div>`;
-    const owned = pr.owns('weapon', focus);
     const detail = `<h3>${esc(W.name.toUpperCase())}</h3><div class="note">${esc(W.role)}${W.burst > 1 ? ` · ${W.burst}-round burst` : ''}${W.pellets > 1 ? ` · ${W.pellets} pellets` : ''}${W.semiAuto && W.burst === 1 && !W.melee ? ' · semi-auto' : ''}</div>
-      <div class="stat" style="margin:8px 0">${bar('DAMAGE', (W.damage * W.pellets) / 100)}${bar('FIRE RATE', W.melee ? 0.15 : (W.burst > 1 ? W.burst / W.fireInterval : 1 / W.fireInterval) / 15)}${bar('RANGE', W.melee ? 0.03 : W.falloffEnd / 100)}${bar('MOBILITY', (W.moveMul - 0.8) / 0.32)}${bar('MAGAZINE', W.melee ? 0 : W.magSize / 70)}${bar('ZOOM', (W.adsZoom - 1) / 2)}</div>
-      ${owned ? '' : `<button class="btn primary" data-a="buy">Buy ${W.short} <small>${W.price} CR · YOU HAVE ${pr.p.credits}</small></button>`}`;
+      <div class="stat" style="margin:8px 0">${bar('DAMAGE', (W.damage * W.pellets) / 100)}${bar('FIRE RATE', W.melee ? 0.15 : (W.burst > 1 ? W.burst / W.fireInterval : 1 / W.fireInterval) / 15)}${bar('RANGE', W.melee ? 0.03 : W.falloffEnd / 100)}${bar('MOBILITY', (W.moveMul - 0.8) / 0.32)}${bar('MAGAZINE', W.melee ? 0 : W.magSize / 70)}${bar('ZOOM', (W.adsZoom - 1) / 2)}</div>`;
     const fuse = canFuse(l) ? '<span style="color:#ffd34d">STORM WELL available (VOLT + GRAVITY)</span>' : 'STORM WELL fusion needs VOLT + GRAVITY';
-    const matchHead = ctx === 'match'
-      ? `<div><span class="loadout-timer timer" id="ltimer"></span></div>`
-      : `<span class="credits">${pr.p.credits} CR</span>`;
+    const matchHead = ctx === 'match' ? `<div><span class="loadout-timer timer" id="ltimer"></span></div>` : '';
+    const sub = mission ? `CAMPAIGN · ${unlocks!.size - 5 > 0 ? `${unlocks!.size - 5} ITEMS UNLOCKED BY THE STORY` : 'THE STORY UNLOCKS MORE'}` : ctx === 'match' ? 'CHOOSE BEFORE THE MATCH STARTS · EVERYTHING AVAILABLE' : ctx === 'pause' ? 'APPLIES AT YOUR NEXT RESPAWN' : 'MULTIPLAYER · EVERY WEAPON AND POWER AVAILABLE';
     const el = this.show(`<div class="loadout panel">
-      <div class="head"><h2>Loadout <span class="sub">${ctx === 'match' ? 'CHOOSE BEFORE THE MATCH STARTS' : ctx === 'pause' ? 'APPLIES AT YOUR NEXT RESPAWN' : 'SAVED FOR EVERY MATCH'}</span></h2>${matchHead}</div>
+      <div class="head"><h2>Loadout <span class="sub">${sub}</span></h2>${matchHead}</div>
       ${arsenal ? '<div class="note" style="color:#ffd34d">ARSENAL RUN: the weapon ladder decides your gun. Your powers and gear still apply.</div>' : ''}
+      ${mission?.forced ? `<div class="note" style="color:#ffd34d">MISSION KIT: ${Object.entries(mission.forced).map(([k, v]) => `${k.toUpperCase()} = ${esc(itemName(v as string))}`).join(' · ')}</div>` : ''}
       <div class="cols"><div>
         <h3>PRIMARY</h3><div class="cards">${PRIMARY_IDS.map((w) => wcard('primary', w)).join('')}</div>
         <h3>SECONDARY</h3><div class="cards">${WEAPON_IDS.filter((w) => w !== l.primary).map((w) => wcard('secondary', w)).join('')}</div>
-        <h3>Q POWER</h3><div class="cards">${Q_ABILITIES.map((a) => card(`q:${a}`, l.q === a, ABILITY_INFO[a].name, ABILITY_INFO[a].desc)).join('')}</div>
-        <h3>E POWER</h3><div class="cards">${E_ABILITIES.map((a) => card(`e:${a}`, l.e === a, ABILITY_INFO[a].name, ABILITY_INFO[a].desc)).join('')}</div>
-        <h3>GEAR</h3><div class="cards">${GEAR_IDS.map((g) => card(`gear:${g}`, l.gear === g, GEAR[g].name, GEAR[g].desc)).join('')}</div>
+        <h3>Q POWER</h3><div class="cards">${Q_ABILITIES.map((a) => card('q', a, ABILITY_INFO[a].name, ABILITY_INFO[a].desc)).join('')}</div>
+        <h3>E POWER</h3><div class="cards">${E_ABILITIES.map((a) => card('e', a, ABILITY_INFO[a].name, ABILITY_INFO[a].desc)).join('')}</div>
+        <h3>GEAR</h3><div class="cards">${GEAR_IDS.map((g) => card('gear', g, GEAR[g].name, GEAR[g].desc)).join('')}</div>
       </div><div>
         ${detail}
         <div class="note" style="margin-top:10px">${ICONS[l.q].replace('<svg', '<svg width="18" height="18" style="vertical-align:middle;color:#7fe3ff"')} ${ABILITY_INFO[l.q].name} &nbsp; ${ICONS[l.e].replace('<svg', '<svg width="18" height="18" style="vertical-align:middle;color:#c58bff"')} ${ABILITY_INFO[l.e].name}<br>${fuse}</div>
         <div class="err">${esc(msg)}</div>
         ${ctx === 'match' ? `<button class="btn primary" data-a="ready">Ready <small>START WHEN EVERYONE IS READY</small></button><div class="ready-list" id="lready"></div>` : `<button class="btn primary" data-a="done">Done</button>`}
-        ${ctx === 'menu' ? '<button class="btn ghost" data-a="shop">Shop</button>' : ''}
-      </div></div></div>`, ctx === 'menu' ? 'screen' : 'screen clear');
+      </div></div></div>`, ctx === 'menu' || ctx === 'story' ? 'screen' : 'screen clear');
     el.dataset.kind = ctx === 'match' ? 'loadout' : 'loadout-edit';
     this.screen!.querySelectorAll<HTMLElement>('[data-pick]').forEach((b) => b.addEventListener('click', () => {
-      this.sfx.ui();
       const [slot, id] = b.dataset.pick!.split(':') as [keyof Loadout, string];
-      if (slot === 'primary' || slot === 'secondary') {
-        if (!pr.owns('weapon', id)) { this.loadoutScreen(ctx, id as WeaponId, `${WEAPONS[id as WeaponId].name} is locked - buy it for ${WEAPONS[id as WeaponId].price} CR`); return; }
-        (l as unknown as Record<string, string>)[slot] = id;
-        if (slot === 'primary' && l.secondary === id) l.secondary = 'knife';
-        focus = id as WeaponId;
-      } else (l as unknown as Record<string, string>)[slot] = id;
-      this.applyLoadout(l);
+      const lock = lockOf(slot, id);
+      if (lock) {
+        this.sfx.denied();
+        const why = lock === 'MISSION KIT' ? 'This mission fixes that slot' : `${itemName(id)} unlocks in the story campaign${storyUnlockMission(id) ? ` (mission ${storyUnlockMission(id)})` : ''}. It is always available in multiplayer.`;
+        this.loadoutScreen(ctx, slot === 'primary' || slot === 'secondary' ? id as WeaponId : focus, why);
+        return;
+      }
+      this.sfx.ui();
+      (l as unknown as Record<string, string>)[slot] = id;
+      if (slot === 'primary' && l.secondary === id) l.secondary = 'knife';
+      if (slot === 'primary' || slot === 'secondary') focus = id as WeaponId;
+      this.applyLoadout(l, !!mission);
       this.loadoutScreen(ctx, focus);
     }));
-    this.on('[data-a=buy]', () => {
-      const err = pr.buy('weapon', focus!);
-      if (err) { this.sfx.denied(); this.loadoutScreen(ctx, focus, err); return; }
-      this.loadoutScreen(ctx, focus, `${WEAPONS[focus!].name} unlocked - equip it as primary or secondary`);
-    });
     this.on('[data-a=done]', () => {
-      if (ctx === 'menu') this.mainMenu(); else { this.paused = false; this.togglePause(); }
+      if (ctx === 'menu') this.mainMenu(); else if (ctx === 'story') this.briefingScreen(this.briefing!); else { this.paused = false; this.togglePause(); }
     });
-    this.on('[data-a=shop]', () => this.shopScreen('weapon'));
     this.on('[data-a=ready]', () => {
       this.driver?.setReady(true);
       this.closeLoadoutOverlay();
@@ -335,9 +444,15 @@ class App {
     if (ctx === 'match') this.updateLoadoutOverlay();
   }
 
-  private applyLoadout(l: Loadout) {
-    this.progress.setLoadout(l);
-    if (this.driver && this.driver.localId >= 0) this.driver.setLoadout(this.progress.loadout, this.progress.cosmeticCode);
+  private applyLoadout(l: Loadout, story = false) {
+    if (story) this.progress.setStoryLoadout(l); else this.progress.setLoadout(l);
+    if (this.driver && this.driver.localId >= 0) this.driver.setLoadout(this.currentLoadout(), this.progress.cosmeticCode);
+  }
+
+  /** The loadout to send to the running match (campaign rules in a story mission). */
+  private currentLoadout(): Loadout {
+    const m = this.driver instanceof LocalDriver ? this.driver.mission?.mission : undefined;
+    return m ? this.progress.storyLoadoutFor(m) : this.progress.loadout;
   }
 
   private openLoadoutOverlay() {
@@ -365,35 +480,30 @@ class App {
   }
 
   // ------------------------------------------------------------------ shop / pass
-  shopScreen(tab: 'weapon' | CosmeticKind, msg = '') {
+  shopScreen(tab: CosmeticKind, msg = '') {
     const pr = this.progress;
-    const tabs: ['weapon' | CosmeticKind, string][] = [['weapon', 'WEAPONS'], ['skin', 'WEAPON SKINS'], ['armor', 'ARMOUR'], ['reticle', 'RETICLES']];
+    const tabs: [CosmeticKind, string][] = [['skin', 'WEAPON SKINS'], ['armor', 'ARMOUR'], ['reticle', 'RETICLES']];
     let items = '';
-    if (tab === 'weapon') {
-      items = WEAPON_IDS.map((w) => {
-        const W = WEAPONS[w], own = pr.owns('weapon', w);
-        return `<div class="card ${own ? 'on' : ''}"><b>${W.name}</b><span>${W.role}</span><span>${own ? 'OWNED' : `${W.price} CR`}</span>${own ? '' : `<button class="btn" data-buy="weapon:${w}">Buy</button>`}</div>`;
-      }).join('');
-    } else {
+    {
       const cat = tab === 'skin' ? SKINS : tab === 'armor' ? ARMORS : RETICLES;
       items = cat.map((c, i) => {
-        const own = pr.owns(tab, c.id), eq = pr.p.equip[tab] === i, pass = PASS_ONLY.has(`${tab}:${c.id}`);
+        const own = pr.owns(tab, c.id), eq = pr.p.equip[tab] === i, pass = PASS_ONLY.has(`${tab}:${c.id}`), story = STORY_ONLY.has(`${tab}:${c.id}`);
         const col = tab === 'reticle' ? (c as typeof RETICLES[number]).color : `#${(((c as typeof SKINS[number]).body ?? (c as typeof ARMORS[number]).armor) >>> 0 & 0xffffff).toString(16).padStart(6, '0')}`;
         const sw = tab === 'armor' && (c as typeof ARMORS[number]).armor < 0 ? '' : `<i class="swatch" style="background:${col}"></i>`;
-        const action = eq ? '<span>EQUIPPED</span>' : own ? `<button class="btn" data-equip="${tab}:${c.id}">Equip</button>` : pass ? '<span>RIFT PASS REWARD</span>' : `<button class="btn" data-buy="${tab}:${c.id}">Buy · ${c.price} CR</button>`;
+        const action = eq ? '<span>EQUIPPED</span>' : own ? `<button class="btn" data-equip="${tab}:${c.id}">Equip</button>` : pass ? '<span>RIFT PASS REWARD</span>' : story ? '<span>STORY CAMPAIGN REWARD</span>' : `<button class="btn" data-buy="${tab}:${c.id}">Buy · ${c.price} CR</button>`;
         return `<div class="card ${eq ? 'on' : ''}"><b>${sw}${c.name}</b>${action}</div>`;
       }).join('');
     }
     this.show(`<div class="loadout panel"><div class="head"><h2>Shop <span class="sub">CREDITS ARE EARNED BY PLAYING · NO REAL MONEY</span></h2><span class="credits">${pr.p.credits} CR</span></div>
       <div class="row">${this.seg('tab', tabs.map((t) => t[0]), tab, tabs.map((t) => t[1]))}</div>
-      <div class="note">${tab === 'weapon' ? 'Bought guns can go in either slot. Your secondary starts as the combat knife.' : 'Cosmetics are visual only. Other players see your weapon skin and armour online; reticles are only visible to you.'}</div>
+      <div class="note">Cosmetics are visual only. Other players see your weapon skin and armour online; reticles are only visible to you. Weapons are not sold: every gun is available in multiplayer, and the story campaign unlocks them as you progress.</div>
       <div class="cards" style="margin-top:10px">${items}</div><div class="err">${esc(msg)}</div>
       <button class="btn ghost" data-a="back">Back</button></div>`);
-    this.bindSeg('tab', (v) => this.shopScreen(v as 'weapon' | CosmeticKind));
+    this.bindSeg('tab', (v) => this.shopScreen(v as CosmeticKind));
     this.screen!.querySelectorAll<HTMLElement>('[data-buy]').forEach((b) => b.addEventListener('click', () => {
-      const [k, id] = b.dataset.buy!.split(':') as ['weapon' | CosmeticKind, string];
+      const [k, id] = b.dataset.buy!.split(':') as [CosmeticKind, string];
       const err = pr.buy(k, id);
-      if (err) this.sfx.denied(); else { this.sfx.ui(); if (k !== 'weapon') pr.equipCosmetic(k, id); }
+      if (err) this.sfx.denied(); else { this.sfx.ui(); pr.equipCosmetic(k, id); }
       this.shopScreen(tab, err ?? 'Purchased');
     }));
     this.screen!.querySelectorAll<HTMLElement>('[data-equip]').forEach((b) => b.addEventListener('click', () => {
@@ -483,7 +593,9 @@ class App {
     this.view.reticle = this.progress.p.equip.reticle;
     this.input.slot = 0;
     this.loadoutOpen = false;
-    if (d.localId >= 0) d.setLoadout(this.progress.loadout, this.progress.cosmeticCode);
+    if (d.localId >= 0) d.setLoadout(this.currentLoadout(), this.progress.cosmeticCode);
+    const mission = d instanceof LocalDriver ? d.mission?.mission : undefined;
+    if (mission) { this.view.setZone(missionZone(mission)); this.hud.flash(`${mission.id} ${mission.title.toUpperCase()}`, objectiveText(mission.objective).toUpperCase(), 4); }
     this.touchUi = d.localId >= 0 ? this.input.mountTouch(this.ui) : undefined;
     const me = d.state.players.get(d.localId);
     if (me) this.input.setLook(me.yaw, me.pitch);
@@ -500,6 +612,7 @@ class App {
 
   private endMatch() {
     this.loadoutOpen = false;
+    this.objEl?.remove(); this.objEl = null;
     this.driver?.leave();
     this.driver = null;
     this.hud?.dispose(); this.hud = null;
@@ -536,6 +649,8 @@ class App {
     // rewards: XP towards the Rift Pass and credits for the shop (players only, not spectators)
     let rewards = '';
     const me = d.state.players.get(d.localId), res = d.state.result;
+    const run = d instanceof LocalDriver ? d.mission : null;
+    if (run) { this.missionResults(d as LocalDriver); return; }
     if (me && res) {
       const mine = res.players.find((p) => p.id === me.id);
       const r = this.progress.award({ score: mine?.score ?? me.score, kills: mine?.kills ?? me.kills, assists: mine?.assists ?? me.assists, won: res.winner === me.team, draw: res.winner === -1 });
@@ -547,6 +662,31 @@ class App {
         ${d.online ? '' : '<button class="btn primary" data-a="again">Play Again</button>'}<button class="btn" data-a="menu">Return to Menu</button></div></div>`, 'screen clear');
       this.on('[data-a=again]', () => { this.endMatch(); this.startPractice(this.practiceOpts!); });
       this.on('[data-a=menu]', () => { if (d.online) this.net.clearToken(); this.endMatch(); this.mainMenu(); });
+    }, 2500);
+  }
+
+  /** Campaign debrief: stars, rewards, story unlocks and what comes next. */
+  private missionResults(d: LocalDriver) {
+    const run = d.mission!, m = run.mission, p = run.progress;
+    const r = this.progress.completeMission(m, p.won, p.stars);
+    const next = MISSIONS[MISSIONS.indexOf(m) + 1];
+    const star = (on: boolean, why: string) => `<div class="star ${on ? 'on' : ''}"><b>★</b><span>${why}</span></div>`;
+    setTimeout(() => {
+      if (this.driver !== d) return;
+      this.show(`<div class="menu single" style="width:min(760px,96vw)"><div class="panel debrief">
+        <h2>${p.won ? 'MISSION COMPLETE' : 'MISSION FAILED'} <span class="sub">${m.id} · ${esc(m.title.toUpperCase())}</span></h2>
+        ${p.won ? `<div class="stars3">${star(true, 'Objective')}${star(p.deaths <= 1, 'At most 1 death')}${star(p.elapsed <= m.par, `Under ${m.par}s`)}</div>
+          <div class="radio"><p>${esc(m.debrief)}</p></div>` : `<div class="note" style="color:#ff6a6a;font-size:16px">${esc(p.failReason ?? 'Objective failed')} - ${esc(objectiveText(m.objective))}: ${Math.floor(p.value)}/${p.goal}</div>`}
+        <div class="note" style="text-align:center;font-size:15px">Time ${Math.round(p.elapsed)}s · deaths ${p.deaths} · +${r.xp} XP · <span class="credits">+${r.credits} CR</span>${r.passRewards.length ? `<br>Rift Pass: ${r.passRewards.map((u) => esc(rewardLabel(u))).join(' · ')}` : ''}</div>
+        ${r.newUnlocks.length ? `<div class="unlocked">UNLOCKED FOR THE CAMPAIGN: ${r.newUnlocks.map((u) => `<b>${esc(itemName(u))}</b>`).join(' · ')}</div>` : ''}
+        ${p.won && next && this.progress.missionOpen(next) ? `<button class="btn primary" data-a="next">Next: ${next.id} ${esc(next.title)}</button>` : ''}
+        ${p.won && !next ? '<div class="unlocked">CAMPAIGN COMPLETE - THANK YOU, OPERATOR.</div>' : ''}
+        <button class="btn ${p.won ? '' : 'primary'}" data-a="again">Retry Mission</button>
+        <button class="btn" data-a="campaign">Campaign</button><button class="btn ghost" data-a="menu">Main Menu</button></div></div>`, 'screen clear');
+      this.on('[data-a=next]', () => { this.endMatch(); this.briefingScreen(next); });
+      this.on('[data-a=again]', () => { this.endMatch(); this.startMission(m); });
+      this.on('[data-a=campaign]', () => { this.endMatch(); this.campaignScreen(); });
+      this.on('[data-a=menu]', () => { this.endMatch(); this.mainMenu(); });
     }, 2500);
   }
 
@@ -564,6 +704,7 @@ class App {
     requestAnimationFrame(() => this.frame());
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.last) / 1000);
+    this.prevFrame = this.last;
     this.last = now;
     this.pollPadMenu();
     const d = this.driver;
@@ -592,8 +733,10 @@ class App {
     if (spec && !spec.alive) this.cycleSpectate(1);
     this.hud?.onEvents(d);
     this.view.renderMatch(dt, d, { yaw: this.input.yaw, pitch: this.input.pitch });
+    this.view.adaptResolution((now - this.prevFrame) / 1000);
     this.hud?.setKeyHints(this.input.lastDevice);
     this.hud?.update(dt, d, this.input.scoreboard, spec);
+    this.updateObjective(d);
     if (d.state.phase === 'ended' && d.state.result && !this.resultShown) this.showResults();
   }
 

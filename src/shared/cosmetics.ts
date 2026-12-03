@@ -16,6 +16,7 @@ export const SKINS: WeaponSkin[] = [
   { id: 'void', name: 'Void', price: 1200, body: 0x1a1428, poly: 0x0c0914, accent: 0x6b4fb0, glow: 0xb06bff, metal: 0.8 },
   { id: 'gold', name: 'Gilded', price: 2000, body: 0x8a6a22, poly: 0x2a2217, accent: 0xffd36a, glow: 0xffe08a, metal: 1 },
   { id: 'rift', name: 'Rift Prism', price: 0, body: 0x232a40, poly: 0x10131e, accent: 0xff6ad5, glow: 0x7af7ff, metal: 0.9 },
+  { id: 'relic', name: 'Relic (campaign)', price: 0, body: 0x3b3226, poly: 0x1a1510, accent: 0xc9a46a, glow: 0x7cffd8, metal: 0.95 },
 ];
 
 export const ARMORS: ArmorSet[] = [
@@ -27,6 +28,7 @@ export const ARMORS: ArmorSet[] = [
   { id: 'olive', name: 'Field Olive', price: 600, armor: 0x4b5536, trim: 0x262b1c },
   { id: 'chrome', name: 'Chrome', price: 1800, armor: 0xb8c0c8, trim: 0x3a4048 },
   { id: 'nebula', name: 'Nebula', price: 0, armor: 0x2e2450, trim: 0x15102a },
+  { id: 'warden', name: 'Warden (campaign)', price: 0, armor: 0x2d3b45, trim: 0xb08a3c },
 ];
 
 export const RETICLES: Reticle[] = [

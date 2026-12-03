@@ -7,6 +7,7 @@ src/
     loadout.ts         weapons (stats, sights, prices), Q/E powers, gear, loadout encoding + validation
     modes.ts           mode rule sets (Team Clash, Arsenal Run, Low-G, Overcharge) and the Arsenal ladder
     cosmetics.ts       weapon skins, armour, reticles (visual only) + compact network encoding
+    story/             campaign data (chapters, missions, unlock order) + MissionRunner (objectives on top of Game)
     math.ts, rng.ts    vector helpers, ray tests, seeded RNG (mulberry32)
     map/               MapDef types + NEXUS-09 layout (pure data)
     world/world.ts     static collision: AABB solids + wedge ramps, ground/ceiling queries, raycasts
@@ -18,7 +19,8 @@ src/
   server/              authoritative Node server (Hub = transport-free core, MatchSession, ws wiring in main.ts)
   worker/              Cloudflare entry: Worker (static assets + routing) and GameServer Durable Object hosting the Hub
   client/              Three.js renderer, HUD/menus, input (KB/M, gamepad, touch), offline + online drivers
-tools/                 simulate.ts (headless bot statistics), e2e-smoke.mjs (browser test)
+tools/                 simulate.ts (headless bot statistics), e2e-smoke.mjs (browser test),
+                       modes-check.ts / story-check.ts (every mode / every mission run headless)
 tests/                 vitest suites
 ```
 
@@ -76,3 +78,23 @@ while anyone is connected or a match is still running, then stops ticking so it 
 only: if the object is evicted or redeployed, running matches end (clients see a disconnect).
 Capacity is bounded by one Durable Object's single CPU thread; a 2v2 with bots costs ≈ 0.1 ms per tick, so dozens
 of concurrent matches fit, but sharding matches across objects is the next step for larger scale.
+
+## Story campaign (src/shared/story)
+A mission is an ordinary match plus an objective. `missionConfig` sizes the teams from the mission's squads (you +
+allies vs the enemy squad, 1–5 a side) and sets its mode and time limit; `populateMission` adds the squads (named
+bosses get fixed loadouts through `BotManager.loadoutOverrides`). `MissionRunner.step()` runs after every
+`game.step()` and only reads game events and state (kills by source / target, deaths, zone occupancy, team score), so
+missions use exactly the multiplayer simulation. When the objective is met or failed it ends the match with reason
+`mission`. Missions run offline only (`LocalDriver` with `mission`). Unlocks live in the client profile: the campaign
+loadout is limited to story unlocks plus the mission's fixed kit, while multiplayer loadouts are never limited.
+
+## Rendering performance
+* Effects (tracers, sparks, glows, arcs, bursts, projectiles, fields) are pooled and reuse shared geometry; nothing is
+  created or disposed per shot. Disposing the last material of a shader makes three.js delete the compiled program,
+  so per-shot materials used to force shader recompiles (frame hitches) during every firefight.
+* The number of lights never changes at runtime: fields share a fixed pool of 3 point lights and every viewmodel
+  (knife included) carries a muzzle light. Adding or removing a light recompiles every lit material.
+* Weapon models are built once per weapon/skin/team and cloned (rigs) or cached (first-person viewmodels).
+* The HUD only writes to the DOM when its markup changed; name tags move with `transform`.
+* Adaptive resolution: below ~50 fps the render pixel ratio steps down (to 0.6 at most), and back up above ~58 fps.
+* Online, the interpolation clock for other players is smoothed so jittery packet arrival does not make them stutter.

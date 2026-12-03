@@ -21,6 +21,12 @@ export function composition(d: MatchDriver): string {
   let humans = 0, bots = 0;
   for (const p of d.state.players.values()) (p.botControlled ? bots++ : humans++);
   const size = d.state.info.cfg.teamSize;
+  const story = (d as { mission?: { mission: { id: string; title: string } } | null }).mission?.mission;
+  if (story) {
+    let a = 0, b = 0;
+    for (const p of d.state.players.values()) (p.team === 0 ? a++ : b++);
+    return `STORY ${story.id} · ${a}v${b} · ${a > 1 ? `YOU + ${a - 1} ALL${a === 2 ? 'Y' : 'IES'}` : 'SOLO'}`;
+  }
   return `${size}v${size} ${(MODES[d.state.info.cfg.mode] ?? MODES.clash).name} · ${humans} HUMAN${humans === 1 ? '' : 'S'} · ${bots} BOT${bots === 1 ? '' : 'S'}${bots ? ` (${d.state.info.botDifficulty.toUpperCase()})` : ''}`;
 }
 
@@ -139,7 +145,7 @@ export class Hud {
     const tl = Math.max(0, Math.ceil(st.timeLeft));
     q.clock.textContent = `${Math.floor(tl / 60)}:${String(tl % 60).padStart(2, '0')}`;
     const mode = MODES[st.info.cfg.mode] ?? MODES.clash;
-    q.phase.textContent = st.phase === 'loadout' ? 'LOADOUT' : st.phase === 'warmup' ? 'STARTING' : mode.id === 'arsenal' ? 'ARSENAL RUN · KNIFE KILL WINS' : `${mode.name} · FIRST TO ${st.info.cfg.scoreLimit}`;
+    q.phase.textContent = st.phase === 'loadout' ? 'LOADOUT' : st.phase === 'warmup' ? 'STARTING' : mode.id === 'arsenal' ? 'ARSENAL RUN · KNIFE KILL WINS' : st.info.cfg.scoreLimit >= 9999 ? `${mode.name === 'TEAM CLASH' ? 'STORY MISSION' : mode.name}` : `${mode.name} · FIRST TO ${st.info.cfg.scoreLimit}`;
     q.comp.textContent = composition(d);
 
     const me = st.players.get(d.localId);
@@ -179,18 +185,18 @@ export class Hud {
       if (sk !== this.slotKey) {
         this.slotKey = sk;
         const key = (i: number) => (this.device === 'pad' ? 'Y' : this.device === 'touch' ? '' : String(i + 1));
-        q.slots.innerHTML = [0, 1].map((i) => `<div class="${i === me.slot ? 'on' : ''}"><span class="k">${key(i)}</span>${WEAPONS[weaponIn(me.loadout, i)].short}</div>`).join('');
+        this.html(q.slots, [0, 1].map((i) => `<div class="${i === me.slot ? 'on' : ''}"><span class="k">${key(i)}</span>${WEAPONS[weaponIn(me.loadout, i)].short}</div>`).join(''));
       }
       if (mode.id === 'arsenal') {
         const lvl = Math.min(me.arsenal, ARSENAL_LADDER.length - 1);
-        q.arsenal.innerHTML = `ARSENAL ${lvl + 1}/${ARSENAL_LADDER.length}<div>${ARSENAL_LADDER.map((w, i) => `<i class="${i < lvl ? 'done' : i === lvl ? 'cur' : ''}">${WEAPONS[w].short}</i>`).join('')}</div>`;
+        this.html(q.arsenal, `ARSENAL ${lvl + 1}/${ARSENAL_LADDER.length}<div>${ARSENAL_LADDER.map((w, i) => `<i class="${i < lvl ? 'done' : i === lvl ? 'cur' : ''}">${WEAPONS[w].short}</i>`).join('')}</div>`);
       }
       // abilities follow the loadout
       const ak = `${me.loadout.q}${me.loadout.e}`;
       if (ak !== this.abilKey) {
         this.abilKey = ak;
-        q.pvi.innerHTML = ICONS[me.loadout.q]; q.pvn.textContent = ABILITY_INFO[me.loadout.q].name;
-        q.pgi.innerHTML = ICONS[me.loadout.e]; q.pgn.textContent = ABILITY_INFO[me.loadout.e].name;
+        this.html(q.pvi, ICONS[me.loadout.q]); q.pvn.textContent = ABILITY_INFO[me.loadout.q].name;
+        this.html(q.pgi, ICONS[me.loadout.e]); q.pgn.textContent = ABILITY_INFO[me.loadout.e].name;
         q.pwq.className = `power ${me.loadout.q}`; q.pwe.className = `power ${me.loadout.e}`;
         q.pws.style.display = canFuse(me.loadout) ? '' : 'none';
       }
@@ -223,24 +229,24 @@ export class Hud {
     // damage direction
     this.dmg = this.dmg.filter((x) => (x.t -= dt * 0.8) > 0);
     const camYaw = this.view.camera.rotation.y;
-    q.dmg.innerHTML = this.dmg.map((x) => `<div style="transform:rotate(${-wrapAngle(x.yaw - camYaw)}rad);opacity:${x.t}"></div>`).join('');
+    this.html(q.dmg, this.dmg.map((x) => `<div style="transform:rotate(${-wrapAngle(x.yaw - camYaw)}rad);opacity:${x.t}"></div>`).join(''));
     // kill feed
     this.feed = this.feed.filter((f) => (f.t -= dt) > 0);
-    q.feed.innerHTML = this.feed.map((f) => f.html).join('');
+    this.html(q.feed, this.feed.map((f) => f.html).join(''));
 
     // center messages
     if (st.phase === 'loadout') {
       const humans = [...st.players.values()].filter((p) => !p.botControlled);
-      q.center.innerHTML = `<div class="big">${Math.ceil(st.loadoutLeft)}</div><div class="small">LOADOUT PHASE · ${humans.filter((p) => p.ready).length}/${humans.length} READY</div><div class="small">ESC → CHANGE LOADOUT</div>`;
+      this.html(q.center, `<div class="big">${Math.ceil(st.loadoutLeft)}</div><div class="small">LOADOUT PHASE · ${humans.filter((p) => p.ready).length}/${humans.length} READY</div><div class="small">ESC → CHANGE LOADOUT</div>`);
     }
-    else if (st.phase === 'warmup') q.center.innerHTML = `<div class="big">${Math.ceil(st.warmupLeft)}</div><div class="small">MATCH STARTING · NEXUS-09</div>`;
-    else if (me && !me.alive && st.phase === 'live') q.center.innerHTML = `<div class="big">${Math.max(0, me.respawnTimer).toFixed(1)}</div><div class="small">REDEPLOYING</div>${this.centerMsg ? `<div class="small">${esc(this.centerMsg.small)}</div>` : ''}`;
-    else if (this.centerMsg && this.centerMsg.t > 0) { this.centerMsg.t -= dt; q.center.innerHTML = `<div class="big" style="font-size:26px">${esc(this.centerMsg.big)}</div><div class="small">${esc(this.centerMsg.small)}</div>`; }
-    else q.center.innerHTML = '';
+    else if (st.phase === 'warmup') this.html(q.center, `<div class="big">${Math.ceil(st.warmupLeft)}</div><div class="small">MATCH STARTING · NEXUS-09</div>`);
+    else if (me && !me.alive && st.phase === 'live') this.html(q.center, `<div class="big">${Math.max(0, me.respawnTimer).toFixed(1)}</div><div class="small">REDEPLOYING</div>${this.centerMsg ? `<div class="small">${esc(this.centerMsg.small)}</div>` : ''}`);
+    else if (this.centerMsg && this.centerMsg.t > 0) { this.centerMsg.t -= dt; this.html(q.center, `<div class="big" style="font-size:26px">${esc(this.centerMsg.big)}</div><div class="small">${esc(this.centerMsg.small)}</div>`); }
+    else this.html(q.center, '');
 
     this.updateTags(d, me);
     q.board.classList.toggle('on', showBoard || st.phase === 'ended');
-    if (showBoard || st.phase === 'ended') q.board.innerHTML = scoreboardHtml(d);
+    if (showBoard || st.phase === 'ended') this.html(q.board, scoreboardHtml(d));
   }
 
   /** Name tags: teammates always; enemies only when actually visible (no wallhacks for humans either). */
@@ -266,11 +272,19 @@ export class Hud {
       let el = this.tags.get(p.id);
       if (!el) { el = document.createElement('div'); el.className = 'minitag'; this.q.tags.appendChild(el); this.tags.set(p.id, el); }
       el.className = `minitag t${p.team}`;
-      el.style.left = `${scr.x}px`; el.style.top = `${scr.y}px`;
+      el.style.transform = `translate(${scr.x.toFixed(1)}px, ${scr.y.toFixed(1)}px) translate(-50%, -100%)`;
       el.style.opacity = String(Math.max(0.35, 1 - dist / 60));
-      el.innerHTML = `${esc(p.name)}${p.botControlled ? ' <span class="badge bot">BOT</span>' : ''}<div class="hp"><div style="width:${Math.max(0, p.health)}%"></div></div>`;
+      this.html(el, `${esc(p.name)}${p.botControlled ? ' <span class="badge bot">BOT</span>' : ''}<div class="hp"><div style="width:${Math.max(0, p.health)}%"></div></div>`);
     }
     for (const [id, el] of this.tags) if (!seen.has(id)) { el.remove(); this.tags.delete(id); }
+  }
+
+  /** Only touch the DOM when the markup actually changed (avoids a re-layout every frame). */
+  private htmlCache = new WeakMap<HTMLElement, string>();
+  private html(el: HTMLElement, html: string) {
+    if (this.htmlCache.get(el) === html) return;
+    this.htmlCache.set(el, html);
+    el.innerHTML = html;
   }
 
   dispose() { this.el.remove(); }

@@ -7,13 +7,17 @@ and four difficulties and follow the same rules as players.
   Low-G Clash (35% gravity) · Overcharge (ability cooldowns ×0.35). All modes work online and offline with bots.
 * **Loadout phase:** every match opens with a 30 s loadout screen (skipped as soon as every human is ready).
 * **Weapons:** VK-7 rifle, RK-9 SMG, LS-3 marksman (scope), BV-12 shotgun, BX-3 burst rifle, HX-2 LMG, P4 pistol,
-  combat knife. Primary + secondary slot; the secondary starts as the knife and can hold any owned gun.
+  combat knife. Primary + secondary slot; the secondary starts as the knife and can hold any gun.
 * **Powers:** Q = VOLT / PHASE DASH / ARC MINE, E = GRAVITY / MEND / SHROUD; VOLT + GRAVITY fuse into
   **STORM WELL**. Gear: extended mags, quick hands, stim regen, light stride.
-* **Progression:** credits and XP from every match; a shop for guns and cosmetics (weapon skins, armour, reticles);
-  a free 30-tier Rift Pass. Credits cannot be bought with real money. Progress is saved in the browser
-  (`localStorage`) because there are no accounts; the server validates that loadouts are legal but cannot verify
-  ownership.
+* **Story campaign:** *Signal from NEXUS-09*, 5 chapters × 5 missions played offline against bots (kill, survive,
+  hold-the-zone, team-score, boss and Arsenal objectives; asymmetric squads; up to 3 stars per mission). Guns, powers
+  and gear unlock as you progress; the finale chapters award a campaign-only armour and weapon skin. Three campaign
+  difficulties (Recruit / Operative / Veteran) shift enemy skill.
+* **Multiplayer has everything:** online matches and offline practice offer every weapon, power and gear from the start.
+* **Progression:** credits and XP from every match and mission; a cosmetics shop (weapon skins, armour, reticles —
+  no weapons are sold) and a free 30-tier Rift Pass. Credits cannot be bought with real money. Progress is saved in
+  the browser (`localStorage`) because there are no accounts; the server validates that loadouts are legal.
 
 ## Run
 Requires Node 20+.

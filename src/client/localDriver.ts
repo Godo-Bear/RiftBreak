@@ -11,6 +11,8 @@ import type { ModeId } from '../shared/modes';
 import type { Difficulty, InputCmd } from '../shared/sim/types';
 import { newViewPlayer, type ClientMatchState, type MatchDriver } from './state';
 import type { Loadout } from '../shared/loadout';
+import type { MissionDef } from '../shared/story/campaign';
+import { missionConfig, MissionRunner, populateMission } from '../shared/story/mission';
 
 export interface PracticeOptions {
   mode?: ModeId;
@@ -23,6 +25,10 @@ export interface PracticeOptions {
   cosmetic?: number;
   timeLimit?: number;
   scoreLimit?: number;
+  /** Campaign mission: builds the mission's squads and tracks its objective. */
+  mission?: MissionDef;
+  /** Campaign difficulty: enemy skill shift (-1 .. +1). */
+  storyShift?: number;
 }
 
 /**
@@ -37,15 +43,25 @@ export class LocalDriver implements MatchDriver {
   readonly online = false;
   private acc = 0;
   private prev = new Map<number, Vec3>();
+  readonly mission: MissionRunner | null = null;
 
   constructor(opts: PracticeOptions, nav: NavGrid) {
-    const cfg = teamClashConfig(opts.teamSize, { mode: opts.mode ?? 'clash', ...(opts.timeLimit ? { timeLimit: opts.timeLimit } : {}), ...(opts.scoreLimit ? { scoreLimit: opts.scoreLimit } : {}) });
+    const m = opts.mission;
+    const cfg = m
+      ? missionConfig(m)
+      : teamClashConfig(opts.teamSize, { mode: opts.mode ?? 'clash', ...(opts.timeLimit ? { timeLimit: opts.timeLimit } : {}), ...(opts.scoreLimit ? { scoreLimit: opts.scoreLimit } : {}) });
     const seed = (Date.now() % 100000) + 1;
     this.game = new Game(NEXUS_09, cfg, seed, nav);
+    this.bots = new BotManager(this.game, seed + 3);
     let you = -1, bi = 0;
+    if (m) {
+      // campaign: you + allies (team 0) against the mission's enemy squad (team 1)
+      you = populateMission(this.game, this.bots, m, { name: opts.playerName, controller: 'human', loadout: opts.loadout, cosmetic: opts.cosmetic }, opts.storyShift ?? 0);
+      this.mission = new MissionRunner(this.game, m, you);
+    }
     const order0 = ['assault', 'tactical', 'support', 'defender'] as const;
     const order1 = ['tactical', 'assault', 'defender', 'support'] as const;
-    for (const team of [0, 1]) {
+    for (const team of m ? [] : [0, 1]) {
       for (let i = 0; i < cfg.teamSize; i++) {
         if (team === 0 && i === 0 && opts.role === 'play') {
           you = this.game.addPlayer({ name: opts.playerName, team, controller: 'human', loadout: opts.loadout, cosmetic: opts.cosmetic }).id;
@@ -57,7 +73,6 @@ export class LocalDriver implements MatchDriver {
       }
     }
     this.localId = you;
-    this.bots = new BotManager(this.game, seed + 3);
     this.state = {
       info: { matchId: 'local', mapId: NEXUS_09.id, cfg, roster: rosterOf(this.game), you, private: true, botDifficulty: opts.difficulty, seed },
       phase: this.game.mode.phase, timeLeft: cfg.timeLimit, warmupLeft: cfg.warmup, loadoutLeft: this.game.mode.loadoutLeft, scores: [0, 0],
@@ -77,6 +92,7 @@ export class LocalDriver implements MatchDriver {
       if (cmd && this.localId >= 0) this.game.setInput(this.localId, cmd);
       this.bots.update();
       this.game.step();
+      this.mission?.step(TICK_DT);
       this.state.events.push(...this.game.events);
       this.copy();
       if (this.game.mode.phase === 'ended' && !this.state.result) this.state.result = matchResult(this.game);

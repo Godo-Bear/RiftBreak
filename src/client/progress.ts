@@ -1,9 +1,13 @@
 import { ARMORS, encodeCosmetic, RETICLES, SKINS } from '../shared/cosmetics';
-import { DEFAULT_LOADOUT, PRIMARY_IDS, sanitizeLoadout, WEAPONS, WEAPON_IDS, type Loadout, type WeaponId } from '../shared/loadout';
+import { DEFAULT_LOADOUT, PRIMARY_IDS, sanitizeLoadout, type Loadout, type WeaponId } from '../shared/loadout';
+import { MISSIONS, STORY_DIFFICULTY, STORY_START, type MissionDef, type StoryDifficulty, type UnlockId } from '../shared/story/campaign';
 
 /**
  * Player progression, stored in this browser (localStorage). Credits are earned by playing,
- * only spent in the in-game shop, and can never be bought with real money.
+ * only spent on cosmetics in the in-game shop, and can never be bought with real money.
+ *
+ * Weapons, powers and gear: every item is available in multiplayer and practice. In the story
+ * campaign they unlock mission by mission (see shared/story/campaign).
  *
  * Note: there are no accounts, so ownership lives on this device and the server cannot verify
  * it. The server still validates that every loadout is a legal combination.
@@ -14,13 +18,19 @@ export interface Profile {
   v: 1;
   xp: number;
   credits: number;
-  weapons: WeaponId[];
+  /** @deprecated kept from the shop-bought-guns era; every weapon is available outside the campaign. */
+  weapons?: WeaponId[];
   skins: string[]; armors: string[]; reticles: string[];
   /** Rift Pass tiers already granted. */
   claimed: number;
   equip: { skin: number; armor: number; reticle: number };
   loadout: Loadout;
   matches: number; wins: number;
+  /** Campaign: best stars per cleared mission id. */
+  story: Record<string, number>;
+  /** Campaign loadout (limited to story unlocks). */
+  storyLoadout: Loadout;
+  storyDiff: StoryDifficulty;
 }
 
 export const XP_PER_TIER = 1000;
@@ -45,10 +55,14 @@ export const PASS_ONLY = new Set(['skin:rift', 'armor:nebula', 'reticle:violet']
 
 const KEY = 'rb_profile';
 const fresh = (): Profile => ({
-  v: 1, xp: 0, credits: 1000, weapons: WEAPON_IDS.filter((w) => WEAPONS[w].price === 0),
+  v: 1, xp: 0, credits: 1000,
   skins: ['standard'], armors: ['standard'], reticles: ['dot'], claimed: 0,
   equip: { skin: 0, armor: 0, reticle: 0 }, loadout: { ...DEFAULT_LOADOUT }, matches: 0, wins: 0,
+  story: {}, storyLoadout: { ...DEFAULT_LOADOUT }, storyDiff: 'operative',
 });
+
+/** Campaign-exclusive cosmetics (earned in the story, not sold). */
+export const STORY_ONLY = new Set(['skin:relic', 'armor:warden']);
 
 export class Progress {
   p: Profile;
@@ -59,21 +73,21 @@ export class Progress {
   get tier() { return Math.min(PASS_TIERS, Math.floor(this.p.xp / XP_PER_TIER)); }
   get tierProgress() { return this.tier >= PASS_TIERS ? 1 : (this.p.xp % XP_PER_TIER) / XP_PER_TIER; }
 
-  owns(kind: 'weapon' | CosmeticKind, id: string): boolean {
-    const list = kind === 'weapon' ? this.p.weapons : kind === 'skin' ? this.p.skins : kind === 'armor' ? this.p.armors : this.p.reticles;
-    return (list as string[]).includes(id);
+  owns(kind: CosmeticKind, id: string): boolean {
+    const list = kind === 'skin' ? this.p.skins : kind === 'armor' ? this.p.armors : this.p.reticles;
+    return list.includes(id);
   }
 
-  priceOf(kind: 'weapon' | CosmeticKind, id: string): number {
-    if (kind === 'weapon') return WEAPONS[id as WeaponId]?.price ?? 0;
+  priceOf(kind: CosmeticKind, id: string): number {
     const cat = kind === 'skin' ? SKINS : kind === 'armor' ? ARMORS : RETICLES;
     return cat.find((c) => c.id === id)?.price ?? 0;
   }
 
   /** Buy with credits. Returns an error message or null. */
-  buy(kind: 'weapon' | CosmeticKind, id: string): string | null {
+  buy(kind: CosmeticKind, id: string): string | null {
     if (this.owns(kind, id)) return 'Already owned';
     if (PASS_ONLY.has(`${kind}:${id}`)) return 'Rift Pass exclusive';
+    if (STORY_ONLY.has(`${kind}:${id}`)) return 'Earned in the story campaign';
     const price = this.priceOf(kind, id);
     if (this.p.credits < price) return `Need ${price - this.p.credits} more credits`;
     this.p.credits -= price;
@@ -82,9 +96,8 @@ export class Progress {
     return null;
   }
 
-  private grant(kind: 'weapon' | CosmeticKind, id: string) {
-    if (kind === 'weapon') this.p.weapons.push(id as WeaponId);
-    else if (kind === 'skin') this.p.skins.push(id);
+  private grant(kind: CosmeticKind, id: string) {
+    if (kind === 'skin') this.p.skins.push(id);
     else if (kind === 'armor') this.p.armors.push(id);
     else this.p.reticles.push(id);
   }
@@ -98,14 +111,51 @@ export class Progress {
 
   get cosmeticCode() { return encodeCosmetic(this.p.equip.skin, this.p.equip.armor); }
 
-  /** Saved loadout limited to owned weapons. */
-  get loadout(): Loadout {
-    const l = sanitizeLoadout(this.p.loadout);
-    if (!this.p.weapons.includes(l.primary)) l.primary = 'vk7';
-    if (!this.p.weapons.includes(l.secondary)) l.secondary = 'knife';
-    return sanitizeLoadout(l);
-  }
+  /** Multiplayer / practice loadout: every weapon, power and gear is available. */
+  get loadout(): Loadout { return sanitizeLoadout(this.p.loadout); }
   setLoadout(l: Loadout) { this.p.loadout = sanitizeLoadout(l); this.save(); }
+
+  // ------------------------------------------------------------------ story campaign
+  cleared(id: string) { return (this.p.story[id] ?? 0) > 0; }
+  /** A mission is playable once the one before it is cleared. */
+  missionOpen(m: MissionDef) { const i = MISSIONS.indexOf(m); return i <= 0 || this.cleared(MISSIONS[i - 1].id); }
+  get storyStars() { return Object.values(this.p.story).reduce((a, b) => a + b, 0); }
+  /** Campaign items unlocked so far: the starting kit plus every cleared mission's unlocks. */
+  get storyUnlocks(): Set<UnlockId> {
+    const s = new Set<UnlockId>(STORY_START);
+    for (const m of MISSIONS) if (this.cleared(m.id)) m.unlocks.forEach((u) => s.add(u));
+    return s;
+  }
+  /** Campaign loadout: saved choice limited to unlocks, then the mission's forced parts on top. */
+  storyLoadoutFor(m?: MissionDef): Loadout {
+    const u = this.storyUnlocks, l = sanitizeLoadout(this.p.storyLoadout);
+    if (!u.has(l.primary)) l.primary = 'vk7';
+    if (!u.has(l.secondary) || l.secondary === l.primary) l.secondary = 'knife';
+    if (!u.has(l.q)) l.q = 'volt';
+    if (!u.has(l.e)) l.e = 'gravity';
+    if (!u.has(l.gear)) l.gear = 'mags';
+    return sanitizeLoadout({ ...l, ...m?.forced });
+  }
+  setStoryLoadout(l: Loadout) { this.p.storyLoadout = sanitizeLoadout(l); this.save(); }
+  setStoryDiff(d: StoryDifficulty) { if (d in STORY_DIFFICULTY) { this.p.storyDiff = d; this.save(); } }
+
+  /** Record a mission result. First clears pay in full and grant the unlocks; replays pay 25%. */
+  completeMission(m: MissionDef, won: boolean, stars: number) {
+    const first = won && !this.cleared(m.id);
+    const k = won ? (first ? 1 : 0.25) : 0.1;
+    const xp = Math.round(m.xp * k), credits = Math.round(m.credits * k);
+    const before = this.tier;
+    const newUnlocks: UnlockId[] = first ? [...m.unlocks] : [];
+    if (won) this.p.story[m.id] = Math.max(this.p.story[m.id] ?? 0, stars);
+    for (const u of newUnlocks) {
+      if (u === 'skin:relic' && !this.owns('skin', 'relic')) this.grant('skin', 'relic');
+      if (u === 'armor:warden' && !this.owns('armor', 'warden')) this.grant('armor', 'warden');
+    }
+    this.p.xp += xp; this.p.credits += credits;
+    const passRewards = this.claimEarned();
+    this.save();
+    return { xp, credits, first, newUnlocks, tiersGained: this.tier - before, passRewards };
+  }
 
   /** Match rewards. XP goes to the Rift Pass; newly reached tiers are granted immediately. */
   award(r: { score: number; kills: number; assists: number; won: boolean; draw: boolean }) {
@@ -146,7 +196,11 @@ function load(): Profile {
     const f = fresh();
     const p: Profile = { ...f, ...raw, equip: { ...f.equip, ...raw.equip }, loadout: { ...f.loadout, ...raw.loadout } };
     // never trust stored values blindly: keep only known ids
-    p.weapons = [...new Set([...f.weapons, ...(p.weapons ?? []).filter((w) => WEAPON_IDS.includes(w))])];
+    delete p.weapons;
+    p.story = Object.fromEntries(Object.entries(p.story && typeof p.story === 'object' ? p.story : {})
+      .filter(([id, v]) => MISSIONS.some((m) => m.id === id) && typeof v === 'number').map(([id, v]) => [id, Math.max(0, Math.min(3, Math.floor(v)))]));
+    p.storyLoadout = sanitizeLoadout({ ...f.storyLoadout, ...raw.storyLoadout });
+    if (!(p.storyDiff in STORY_DIFFICULTY)) p.storyDiff = 'operative';
     p.skins = [...new Set(['standard', ...(p.skins ?? []).filter((s) => SKINS.some((c) => c.id === s))])];
     p.armors = [...new Set(['standard', ...(p.armors ?? []).filter((s) => ARMORS.some((c) => c.id === s))])];
     p.reticles = [...new Set(['dot', ...(p.reticles ?? []).filter((s) => RETICLES.some((c) => c.id === s))])];

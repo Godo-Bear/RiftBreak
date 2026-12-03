@@ -27,6 +27,8 @@ export class NetDriver implements MatchDriver {
   private serverTime = 0;
   private recvAt = 0;
   private clock = 0;
+  /** Smoothed server-time estimate; jittery packet arrival only nudges it (no jumps). */
+  private smoothTime = -1;
   private acc = 0;
   private world: World;
   private body: MoveBody & { ext: Vec3 } = { pos: v3(), vel: v3(), ext: v3(), grounded: true, sprinting: false, aiming: false };
@@ -142,6 +144,9 @@ export class NetDriver implements MatchDriver {
 
   update(dt: number, sample: () => InputCmd | null) {
     this.clock += dt;
+    const est = this.serverTime + (this.clock - this.recvAt);
+    if (this.smoothTime < 0 || Math.abs(est - this.smoothTime) > 0.25) this.smoothTime = est;
+    else this.smoothTime += dt + (est - this.smoothTime) * Math.min(1, dt * 2);
     this.acc += Math.min(dt, 0.25);
     while (this.acc >= TICK_DT) {
       this.acc -= TICK_DT;
@@ -162,7 +167,7 @@ export class NetDriver implements MatchDriver {
     this.interpolate();
   }
 
-  private renderTime(): number { return this.serverTime + (this.clock - this.recvAt) - INTERP_DELAY; }
+  private renderTime(): number { return (this.smoothTime < 0 ? this.serverTime + (this.clock - this.recvAt) : this.smoothTime) - INTERP_DELAY; }
 
   private interpolate() {
     const rt = this.renderTime();
