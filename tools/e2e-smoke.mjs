@@ -1,0 +1,110 @@
+// Browser smoke test: serves the built client, opens it in headless Chromium,
+// starts offline practice (play + spectate), drives input and records results.
+// Usage: npm run build && node tools/e2e-smoke.mjs [outDir]
+import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE ?? 'playwright');
+
+const out = process.argv[2] ?? 'test-results';
+mkdirSync(out, { recursive: true });
+const PORT = 8811;
+const server = spawn('npx', ['tsx', 'src/server/main.ts', '--serve-client'], { env: { ...process.env, PORT: String(PORT), FILL_DELAY: '3' }, stdio: 'pipe', detached: true });
+const killServer = () => { try { process.kill(-server.pid, 'SIGTERM'); } catch { /* already gone */ } };
+await new Promise((r) => server.stdout.on('data', (d) => String(d).includes('listening') && r()));
+
+const results = [];
+const check = (name, ok, info = '') => { results.push({ name, ok, info }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${info ? ' - ' + info : ''}`); };
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+try {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+  // software GL in CI is slow: use the LOW (mobile) preset so the simulation gets enough frames
+  await page.addInitScript(() => localStorage.setItem('rb_settings', JSON.stringify({ quality: localStorage.getItem('rb_q') ?? 'low' })));
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.goto(`http://localhost:${PORT}/`);
+  await page.waitForSelector('[data-a=practice]');
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: `${out}/01-menu.png` });
+  check('main menu renders', true);
+
+  // ---- practice: play 1 human + 3 bots (2v2)
+  await page.click('[data-a=practice]');
+  await page.click('[data-seg=diff] button[data-v=hard]');
+  await page.click('[data-a=go]');
+  await page.waitForFunction(() => window.riftbreak?.driver?.state?.phase === 'live', null, { timeout: 30000 });
+  check('offline practice match goes live', true);
+  const roster = await page.evaluate(() => [...window.riftbreak.driver.state.players.values()].map((p) => ({ name: p.name, team: p.team, bot: p.botControlled })));
+  check('2v2 roster: 1 human + 3 bots', roster.length === 4 && roster.filter((r) => !r.bot).length === 1, JSON.stringify(roster));
+  // drive the local player: walk forward (spawn faces the enemy side, +Z)
+  const pos = () => page.evaluate(() => { const d = window.riftbreak.driver; const p = d.game.get(d.localId); return { x: p.pos.x, z: p.pos.z, t: d.game.time, alive: p.alive }; });
+  const p0 = await pos();
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(4000);
+  await page.keyboard.up('KeyW');
+  const p1 = await pos();
+  check('local player moves forward with keyboard input', (p1.z - p0.z) > 1 || !p1.alive, `dz=${(p1.z - p0.z).toFixed(2)}m over ${(p1.t - p0.t).toFixed(2)}s sim`);
+  await page.keyboard.press('KeyQ');
+  await page.waitForTimeout(400);
+  const volt = await page.evaluate(() => { const d = window.riftbreak.driver; return d.game.get(d.localId).powers.voltCd; });
+  check('VOLT cast puts power on cooldown', volt > 0, `cooldown=${volt.toFixed(2)}`);
+  await page.waitForTimeout(6000);
+  await page.screenshot({ path: `${out}/02-practice-fpv.png` });
+  await page.keyboard.down('Tab');
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: `${out}/03-scoreboard.png` });
+  await page.keyboard.up('Tab');
+  const fps = await page.evaluate(async () => {
+    const t0 = performance.now(); let n = 0;
+    await new Promise((r) => { const f = () => { n++; if (performance.now() - t0 < 3000) requestAnimationFrame(f); else r(); }; requestAnimationFrame(f); });
+    return n / 3;
+  });
+  check('renders frames continuously', fps > 2, `${fps.toFixed(1)} fps in headless software GL`);
+  const st = await page.evaluate(() => { const g = window.riftbreak.driver.game; return { t: g.time, shots: g.players.reduce((a, p) => a + p.stats.shots, 0), diag: g.diag }; });
+  check('bots are fighting (shots fired)', st.shots > 0, JSON.stringify(st));
+
+  // ---- leave, then bot-only spectate
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.riftbreak.togglePause && (window.riftbreak.paused || window.riftbreak.togglePause()));
+  await page.waitForSelector('[data-a=leave]');
+  await page.click('[data-a=leave]');
+  await page.click('[data-a=practice]');
+  await page.click('[data-seg=role] button[data-v=spectate]');
+  await page.click('[data-seg=size] button[data-v="2"]');
+  await page.click('[data-a=go]');
+  await page.waitForFunction(() => window.riftbreak?.driver?.state?.phase === 'live', null, { timeout: 30000 });
+  const spec = await page.evaluate(() => { const d = window.riftbreak.driver; return { you: d.localId, n: d.state.players.size, bots: [...d.state.players.values()].every((p) => p.botControlled) }; });
+  check('bot-only spectate match (4 bots)', spec.you === -1 && spec.n === 4 && spec.bots, JSON.stringify(spec));
+  await page.mouse.click(640, 360);
+  await page.waitForTimeout(5000);
+  await page.screenshot({ path: `${out}/04-spectate.png` });
+
+  // ---- online quick match against the real server (bots fill after FILL_DELAY)
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.riftbreak.paused || window.riftbreak.togglePause());
+  await page.waitForSelector('[data-a=leave]');
+  await page.click('[data-a=leave]');
+  await page.click('[data-a=quick]');
+  await page.click('[data-a=go]');
+  await page.waitForSelector('#sbody');
+  await page.screenshot({ path: `${out}/05-matchmaking.png` });
+  await page.waitForFunction(() => window.riftbreak?.driver?.online && window.riftbreak.driver.state.players.size === 4, null, { timeout: 20000 });
+  await page.waitForFunction(() => window.riftbreak.driver.state.phase === 'live', null, { timeout: 20000 });
+  const onl = () => page.evaluate(() => { const d = window.riftbreak.driver; const me = d.state.players.get(d.localId); return { humans: [...d.state.players.values()].filter((p) => !p.botControlled).length, bots: [...d.state.players.values()].filter((p) => p.botSlot).length, z: me.pos.z, alive: me.alive, ping: d.state.ping }; });
+  const o0 = await onl();
+  await page.keyboard.down('KeyW'); await page.waitForTimeout(3000); await page.keyboard.up('KeyW');
+  await page.waitForTimeout(1500);
+  const o1 = await onl();
+  check('online quick match: 1 human + 3 bots filled', o1.humans === 1 && o1.bots === 3, JSON.stringify(o1));
+  check('online: server-authoritative movement forward (prediction + reconciliation)', (o1.z - o0.z) > 1 || !o1.alive, `dz=${(o1.z - o0.z).toFixed(2)} ping=${o1.ping}ms`);
+  await page.screenshot({ path: `${out}/06-online.png` });
+
+  check('no console / page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
+} finally {
+  await browser.close();
+  killServer();
+}
+const failed = results.filter((r) => !r.ok);
+console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+process.exit(failed.length ? 1 : 0);

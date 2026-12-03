@@ -1,0 +1,58 @@
+# RIFTBREAK architecture
+
+```
+src/
+  shared/              deterministic game code, used by server, offline play and client prediction
+    config.ts          every gameplay number (player, rifle, powers, modes). Difficulty never touches these.
+    math.ts, rng.ts    vector helpers, ray tests, seeded RNG (mulberry32)
+    map/               MapDef types + NEXUS-09 layout (pure data)
+    world/world.ts     static collision: AABB solids + wedge ramps, ground/ceiling queries, raycasts
+    sim/               movement, Game (weapons, powers, projectiles, fields, damage, spawns), TeamClash rules
+    nav/               auto-generated multi-level nav grid + A* pathfinder with path smoothing
+    ai/                bot AI, split into separate systems (see below)
+    match/             headless match factory, matchmaker, private lobbies
+    net/protocol.ts    client/server messages, snapshots, input sanitising
+  server/              authoritative Node server (Hub = transport-free core, MatchSession, ws wiring in main.ts)
+  client/              Three.js renderer, HUD/menus, input (KB/M, gamepad, touch), offline + online drivers
+tools/                 simulate.ts (headless bot statistics), e2e-smoke.mjs (browser test)
+tests/                 vitest suites
+```
+
+## Simulation
+* Fixed 30 Hz tick (`TICK_DT`). `Game.step()` consumes one `InputCmd` per player and emits `GameEvent`s.
+* **Humans and bots produce the same `InputCmd`.** The simulation cannot tell them apart, so bots
+  get no hidden advantages: same movement, magazine, reload time, cooldowns, damage and hitboxes.
+* Rifle (VK-7) is hitscan with spread/bloom; VOLT and GRAVITY are projectiles; pressing both (or F)
+  fuses them into STORM WELL (gravity pull field + periodic chain lightning, 4 s).
+* Friendly fire is blocked in `damage()` and counted in `game.diag.friendlyDamageAttempts`.
+  `diag.shotsThroughWalls` counts any hitscan hit whose segment is obstructed (always expected 0).
+
+## Bot AI (src/shared/ai)
+| System | File | Responsibility |
+|---|---|---|
+| Perception | `perception.ts` | FOV + range + 2 LOS rays (head, chest), hearing (gunshots/explosions/footsteps), damage direction, memory with decay, per-sighting reaction delay, per-tick `track()` LOS for the engaged target |
+| Decision | `bot.ts` (`decide`) | utility scores for engage, cover, retreat, flank, investigate, hold, support, roam, resupply, with hysteresis and difficulty-dependent noise |
+| Navigation | `navigator.ts` | path following, separation, off-path replanning, staged stuck recovery (jump → sidestep → block node & replan → give up) |
+| Combat | `bot.ts` (`combat`, `abilities`) | aim error model (settle, flick, tracking, turn-rate limit), burst fire, reloads, ability rules (lead VOLT, GRAVITY on clusters, STORM WELL when it pays off, save for fusion) |
+| Team | `teamBrain.ts` | delayed callouts, focus target, flank slot allocation, under-fire signals |
+| Map knowledge | `mapKnowledge.ts` | zones, hold/overwatch/flank points, per-team danger map learned from deaths, cover search |
+| Orchestration | `botManager.ts` | one brain per bot-controlled slot; staggered update phases; profiling |
+
+Personalities (Assault, Defender, Tactical, Support) weight the utility scores; difficulties (Easy, Normal,
+Hard, Elite) change reaction time, perception rate, FOV, sight range, aim error, turn speed, tactics usage
+and decision quality — **never** health, damage, ammo or cooldowns (`profiles.ts`).
+
+## Networking
+* Server-authoritative. Only the server (or the offline host) owns a `BotManager`, so bots cannot be duplicated.
+* Clients send input batches; the server queues ≤ 6 per player and applies one per tick.
+* Snapshots at 15 Hz (every 2 ticks). Client predicts its own movement and reconciles to `lastSeq`;
+  other entities are interpolated 120 ms behind. Hitscan uses lag compensation (position history, ≤ 9 ticks rewind).
+* Disconnect → `game.setController(id, 'bot')`: the same slot keeps playing (no new player). Reconnect
+  with the stored token → slot returned to the human, substitute brain removed (`bots.sync()`).
+* Messages are JSON over WebSocket (`/ws`). `/health` returns server status.
+
+## Matchmaking
+`Matchmaker` waits for real players first; when a queue has enough humans for two full teams the match starts
+at once, otherwise after `fillDelay` (default 12 s, `FILL_DELAY` env) humans are split across teams and bots fill
+the rest. Private `Lobby`: host sets team size (1–5), bot difficulty and bot fill; members choose a team or spectate;
+everyone spectating gives a bot-only match. Offline practice runs the same code in the browser (`LocalDriver`).
