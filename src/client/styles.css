@@ -48,7 +48,11 @@ button { font-family: var(--font); }
 .btn span, .btn small { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* main menu */
 .home .panel { align-self: center; }
-.home .logo { font-size: clamp(40px, 5.2vw, 68px); letter-spacing: 0.14em; }
+.home .brand { container-type: inline-size; }
+.home .logo { font-size: min(68px, 12.5cqw); letter-spacing: 0.14em; white-space: nowrap; width: fit-content; }
+.home .brief, .home .tag { text-shadow: 0 1px 3px rgba(0,0,0,0.9); } .home .brief { color: #a9bccd; }
+.home .acct { backdrop-filter: blur(4px); }
+.home .err:empty { display: none; }
 .home .callsign { margin: 4px 0 8px; } .home .callsign b { font-size: 18px; letter-spacing: 0.08em; }
 .home .callsign input { flex: 1; min-width: 0; }
 .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 6px 0 4px; }
@@ -218,7 +222,7 @@ input[type=range] { accent-color: var(--blue); width: 180px; }
 @media (max-width: 900px) {
   .menu { grid-template-columns: minmax(0, 1fr); gap: 14px; width: min(560px, 94vw); }
   .brief { display: none; }
-  .home .logo { font-size: clamp(38px, 11vw, 60px); }
+  .home .logo { font-size: min(60px, 12.5cqw); }
   .tag { letter-spacing: 0.18em; font-size: 11px; }
   .acct { margin-top: 12px; max-width: none; }
 }

@@ -17,6 +17,7 @@
     "deploy": "wrangler deploy"
   },
   "dependencies": {
+    "@fontsource/rajdhani": "^5.3.0",
     "three": "^0.187.0",
     "ws": "^8.23.1"
   },

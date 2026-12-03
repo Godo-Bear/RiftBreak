@@ -1,3 +1,6 @@
+import '@fontsource/rajdhani/latin-500.css';
+import '@fontsource/rajdhani/latin-600.css';
+import '@fontsource/rajdhani/latin-700.css';
 import { DIFFICULTY } from '../shared/ai/profiles';
 import { TEAM_NAMES } from '../shared/config';
 import type { LobbyState } from '../shared/match/lobby';

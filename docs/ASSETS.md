@@ -6,6 +6,11 @@ team lighting, emissive strips, reactor glow.
 ## Supplied assets
 None. No models, textures, sounds or other files were supplied with the repository (it contained only an initial commit).
 
+## Third-party assets
+| Asset | Source | Licence |
+|---|---|---|
+| Rajdhani UI font (500/600/700, Latin) | `@fontsource/rajdhani` (npm), bundled by Vite | SIL Open Font License 1.1 |
+
 ## Created for this project (original, procedural, in source code)
 | Asset | Where | Status |
 |---|---|---|
