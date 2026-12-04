@@ -55,6 +55,15 @@ describe('maps', () => {
         expect(inside).toBe(0);
       });
 
+      it('every visible liquid surface is covered by a damaging hazard (what you see is what hurts)', () => {
+        for (const l of map.liquids ?? []) {
+          for (let x = l.min[0] + 0.1; x <= l.max[0] - 0.1; x += 0.1) for (let z = l.min[1] + 0.1; z <= l.max[1] - 0.1; z += 0.1) {
+            const hit = map.hazards.some((h) => Math.hypot(x - h.center.x, z - h.center.z) <= h.radius && l.y >= h.yMin && l.y <= h.yMax);
+            expect(hit, `${x.toFixed(1)},${z.toFixed(1)}`).toBe(true);
+          }
+        }
+      });
+
       it('a 3v3 hard-bot match plays to a result without stuck bots or shots through walls', () => {
         const cfg = teamClashConfig(3, { timeLimit: 150 });
         const game = new Game(map, cfg, 7, nav);

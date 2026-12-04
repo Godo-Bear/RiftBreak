@@ -128,6 +128,6 @@ export const CRYO_7: MapDef = {
   lights,
   ammoStations: [v3(-20, 0, -5), v3(20, 0, 5), v3(-14, 0, -36), v3(14, 0, 36)],
   tacticalPoints,
-  theme: { background: 0x060d16, fog: 0x0a1622, fogDensity: 0.011, floor: 0xc8dce8, wall: 0xd8e6ee, neutral: 0x9fe8ff, hazard: 0x5fd8ff, sky: 'ceiling' },
+  theme: { background: 0x060d16, fog: 0x0a1622, fogDensity: 0.011, floor: 0xc8dce8, wall: 0xd8e6ee, neutral: 0x9fe8ff, hazard: 0x5fd8ff, sky: 'ceiling' , style: 'cryo' },
   screens: [{ pos: v3(0, 6, -25.9), rotY: 0, team: 0 }, { pos: v3(0, 6, 25.9), rotY: Math.PI, team: 1 }],
 };

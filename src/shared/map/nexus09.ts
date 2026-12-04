@@ -203,6 +203,6 @@ export const NEXUS_09: MapDef = {
   ammoStations: [v3(-31.5, 0, -2.5), v3(31.5, 0, 2.5), v3(-14, 0, -38), v3(14, 0, 38)],
   tacticalPoints,
   reactor: { pos: v3(0, -4, 0), radius: 2.2, height: 6.6, style: 'reactor' },
-  theme: { background: 0x070b11, fog: 0x070b11, fogDensity: 0.009, floor: 0xb8c2cc, wall: 0xd0d8e0, neutral: 0x7fe3ff, hazard: 0x38c8ff, sky: 'ceiling' },
+  theme: { background: 0x070b11, fog: 0x070b11, fogDensity: 0.009, floor: 0xb8c2cc, wall: 0xd0d8e0, neutral: 0x7fe3ff, hazard: 0x38c8ff, sky: 'ceiling' , style: 'lab' },
   screens: [{ pos: v3(0, 6.8, -23.9), rotY: 0, team: 0 }, { pos: v3(0, 6.8, 23.9), rotY: Math.PI, team: 1 }, { pos: v3(-24.02, 6.8, 9), rotY: Math.PI / 2, team: 2 }, { pos: v3(24.02, 6.8, -9), rotY: -Math.PI / 2, team: 2 }],
 };

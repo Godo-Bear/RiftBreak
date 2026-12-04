@@ -200,12 +200,20 @@ export class SceneView {
     });
   }
 
+  /** Fixed camera for the menu backdrop (used by the map screenshot tool). */
+  debugCam: { pos: [number, number, number]; look: [number, number, number] } | null = null;
+
   /** Menu backdrop: slow cinematic orbit around the reactor. */
   renderMenu(dt: number) {
     this.t += dt;
     const a = this.t * 0.06;
-    this.camera.position.set(Math.sin(a) * 26, 9 + Math.sin(this.t * 0.2) * 1.5, Math.cos(a) * 26);
-    this.camera.lookAt(0, 1, 0);
+    if (this.debugCam) {
+      const c = this.debugCam;
+      this.camera.position.set(c.pos[0], c.pos[1], c.pos[2]); this.camera.lookAt(c.look[0], c.look[1], c.look[2]);
+    } else {
+      this.camera.position.set(Math.sin(a) * 26, 9 + Math.sin(this.t * 0.2) * 1.5, Math.cos(a) * 26);
+      this.camera.lookAt(0, 1, 0);
+    }
     this.camera.fov = 60; this.camera.updateProjectionMatrix();
     this.mapVis.update(this.t, []);
     for (const av of this.avatars.values()) av.rig.root.visible = false;

@@ -14,6 +14,7 @@ None. No models, textures, sounds or other files were supplied with the reposito
 ## Created for this project (original, procedural, in source code)
 | Asset | Where | Status |
 |---|---|---|
+| Map set dressing for all four maps (wall trim and pilasters, pipe runs, wall consoles, ceiling ducts and cables, painted team insignia, walkway hazard paint; CRYO-7 glass cryo tanks, icicles, frost, coolant surface and vapour; FOUNDRY molten-metal surface, furnace mouths, hanging crucibles, crane rails and embers; HELIX ARRAY deck hulls, antenna masts with beacons, solar arrays, nebula sky and banded planet; NEXUS-09 reactor motes) | `src/client/render/dressing.ts` (visual only, never collision) | **Placeholder-plus** — built from primitive shapes (boxes, cylinders, cones, tubes, planes) with canvas-generated textures; not authored 3D models |
 | NEXUS-09 level geometry (layout, walkways, ramps, pit, bridge, reactor, cover) | `src/shared/map/nexus09.ts`, built by `src/client/render/mapBuilder.ts` | Final layout; visuals are greybox-plus (box/wedge meshes with procedural materials) |
 | Wall / floor / hazard / screen / glow textures | `src/client/render/textures.ts` (canvas-generated) | **Placeholder** — procedural, replace with authored PBR texture sets |
 | Operator character model | `src/client/render/models.ts` `buildOperator` | **Placeholder** — assembled from primitive shapes (boxes/cylinders), simple procedural animation; not a detailed model |

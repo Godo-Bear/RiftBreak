@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { MapDef, SolidDef } from '../../shared/map/types';
+import { dressMap } from './dressing';
 import { worldBox, wedge } from './geometry';
 import { floorSet, hazardTexture, panelSet, screenTexture, type TexSet } from './textures';
 
@@ -30,6 +31,7 @@ export function buildMap(map: MapDef, quality: 'low' | 'medium' | 'high'): MapVi
   const th = map.theme ?? { background: 0x070b11, fog: 0x070b11, fogDensity: 0.009, floor: 0xb8c2cc, wall: 0xd0d8e0, neutral: CYAN, hazard: 0x38c8ff, sky: 'ceiling' as const };
   const texSize = quality === 'low' ? 256 : 512;
   const aniso = quality === 'high' ? 8 : quality === 'medium' ? 4 : 1;
+  const dressing = dressMap(map, th, quality, aniso);
 
   const sets = {
     wall: panelSet('#39424e', 11, texSize, aniso, { panels: 4, accent: '#2fa8ff' }),
@@ -68,7 +70,7 @@ export function buildMap(map: MapDef, quality: 'low' | 'medium' | 'high'): MapVi
   // boxes are indexed, ramps are not: normalise so they can be merged into one draw call
   const add = (k: string, g: THREE.BufferGeometry) => { if (!groups.has(k)) groups.set(k, []); groups.get(k)!.push(g.index ? g.toNonIndexed() : g); };
   for (const s of map.solids) {
-    if (s.kind === 'reactor') continue; // custom model below
+    if (s.kind === 'reactor' || dressing.handles(s)) continue; // custom models below / in the dressing layer
     const k = pick(s);
     const tile = k === 'crate' || k === 'rack' || k === 'barrier' ? 2.5 : k === 'floor' || k === 'pit' ? 4 : 6;
     add(k, worldBox(s.min, s.max, tile));
@@ -166,9 +168,6 @@ export function buildMap(map: MapDef, quality: 'low' | 'medium' | 'high'): MapVi
     }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     root.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0xcfd8ff, size: 1.3, sizeAttenuation: false, fog: false })));
-    const planet = new THREE.Mesh(new THREE.SphereGeometry(60, 32, 20), new THREE.MeshStandardMaterial({ color: 0x3b2a6e, emissive: new THREE.Color(0x1a0f3a), roughness: 1, fog: false }));
-    planet.position.set(-150, -90, 160);
-    root.add(planet);
     // platform undersides glow so the decks read against the void
     const under: THREE.BufferGeometry[] = [];
     for (const s of map.solids) if (s.kind === 'floor') under.push(worldBox([s.min[0] + 0.5, s.min[1] - 0.05, s.min[2] + 0.5], [s.max[0] - 0.5, s.min[1], s.max[2] - 0.5]));
@@ -253,7 +252,7 @@ export function buildMap(map: MapDef, quality: 'low' | 'medium' | 'high'): MapVi
   // ---- hazard pools (plasma, coolant, molten metal) in the theme's hazard colour
   const plasmaMat = new THREE.MeshBasicMaterial({ color: th.hazard, transparent: true, opacity: 0.55, toneMapped: false, side: THREE.DoubleSide, depthWrite: false });
   const edgeMat = new THREE.MeshBasicMaterial({ color: 0xffd34d, toneMapped: false, side: THREE.DoubleSide });
-  for (const hzd of map.hazards) {
+  for (const hzd of dressing.liquids ? [] : map.hazards) {
     const ringed = R && Math.hypot(R.pos.x - hzd.center.x, R.pos.z - hzd.center.z) < 0.5;
     const pool = new THREE.Mesh(ringed ? new THREE.RingGeometry(2.3, hzd.radius, 48, 1) : new THREE.CircleGeometry(hzd.radius, 48), plasmaMat);
     pool.rotation.x = -Math.PI / 2; pool.position.set(hzd.center.x, hzd.center.y + 0.04, hzd.center.z);
@@ -269,9 +268,12 @@ export function buildMap(map: MapDef, quality: 'low' | 'medium' | 'high'): MapVi
     root.add(pl);
   }
 
+  root.add(dressing.root);
+
   return {
     root,
     update(t: number, stations: number[]) {
+      dressing.update(t);
       rings.forEach((r, i) => { r.rotation.z = t * (0.4 + i * 0.25) * (i % 2 ? -1 : 1); r.position.y = 1.8 + i * 1.7 + Math.sin(t * 1.3 + i) * 0.15; });
       if (R?.style !== 'antenna') { const pulse = 0.75 + 0.25 * Math.sin(t * 3.1); coreMat.color.setRGB(0.55 * pulse + 0.2, 0.9 * pulse + 0.1, 1.0); }
       plasmaMat.opacity = 0.45 + 0.15 * Math.sin(t * 2.3);

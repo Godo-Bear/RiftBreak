@@ -115,5 +115,5 @@ export const HELIX_ARRAY: MapDef = {
   ammoStations: [v3(-21, 0, -10), v3(21, 0, 10), v3(-23, 0, -40), v3(23, 0, 40)],
   tacticalPoints,
   reactor: { pos: v3(0, CORE, 0), radius: 1.5, height: 8, style: 'antenna' },
-  theme: { background: 0x020309, fog: 0x05060f, fogDensity: 0.006, floor: 0xa8acc0, wall: 0xb8bccc, neutral: 0xb48bff, hazard: 0xb48bff, sky: 'space' },
+  theme: { background: 0x020309, fog: 0x05060f, fogDensity: 0.006, floor: 0xa8acc0, wall: 0xb8bccc, neutral: 0xb48bff, hazard: 0xb48bff, sky: 'space' , style: 'orbital' },
 };

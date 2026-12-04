@@ -43,6 +43,8 @@ export interface MapTheme {
   neutral: number; hazard: number;
   /** 'ceiling' = indoor girders and lamps, 'space' = open starfield. */
   sky: 'ceiling' | 'space';
+  /** Set dressing family for the renderer (visual only; never affects collision). */
+  style?: 'lab' | 'cryo' | 'foundry' | 'orbital';
 }
 
 export interface MapDef {
@@ -64,4 +66,6 @@ export interface MapDef {
   theme?: MapTheme;
   /** Team wall displays (team 2 = neutral). */
   screens?: { pos: Vec3; rotY: number; team: number }[];
+  /** Visible liquid surfaces (molten metal, coolant). Damage still comes only from `hazards`. */
+  liquids?: { min: [number, number]; max: [number, number]; y: number }[];
 }

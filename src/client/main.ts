@@ -247,6 +247,9 @@ class App {
     this.view.zoneState(p.zoneState, performance.now() / 1000);
   }
 
+  /** Show a map behind the menu (dev/screenshot helper). */
+  previewMap(id: string) { const m = mapById(id); if (this.view.map !== m) this.view.setMap(m); }
+
   // ------------------------------------------------------------------ accounts
   private accountCard() {
     const a = this.account, u = a.user;

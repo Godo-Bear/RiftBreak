@@ -128,10 +128,12 @@ export const FOUNDRY: MapDef = {
     ...[-15, -5, 5, 15, -10, 10].map((x) => ({ team: 1, pos: v3(x, 0, 29), yaw: 0 })),
   ],
   // the channel is molten along its length; the grates (y=0) and a running jump stay safe
-  hazards: [-8.5, 0, 8.5].map((x) => ({ kind: 'plasma' as const, center: v3(x, -2, 0), radius: 3.1, yMin: -2.5, yMax: -0.5, dps: 45 })),
+  // overlapping circles cover the whole molten surface (x -9.6..9.6); the grates sit above yMax, so they stay safe
+  hazards: [-8.5, -4.25, 0, 4.25, 8.5].map((x) => ({ kind: 'plasma' as const, center: v3(x, -2, 0), radius: x % 1 ? 2.9 : 3.1, yMin: -2.5, yMax: -0.5, dps: 45 })),
+  liquids: [{ min: [-9.6, -2], max: [9.6, 2], y: -1.96 }],
   lights,
   ammoStations: [v3(-20, 0, -1), v3(20, 0, 1), v3(-13, 0, -29), v3(13, 0, 29)],
   tacticalPoints,
-  theme: { background: 0x0e0704, fog: 0x160a05, fogDensity: 0.012, floor: 0xb0a49a, wall: 0xc8b8a8, neutral: 0xffa14a, hazard: 0xff6a1a, sky: 'ceiling' },
+  theme: { background: 0x0e0704, fog: 0x160a05, fogDensity: 0.012, floor: 0xb0a49a, wall: 0xc8b8a8, neutral: 0xffa14a, hazard: 0xff6a1a, sky: 'ceiling' , style: 'foundry' },
   screens: [{ pos: v3(0, 5.5, -19.9), rotY: 0, team: 0 }, { pos: v3(0, 5.5, 19.9), rotY: Math.PI, team: 1 }],
 };
