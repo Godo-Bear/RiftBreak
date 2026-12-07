@@ -51,8 +51,8 @@ export const RIFLE: WeaponDef = {
 
 export const POWERS = {
   volt: {
-    name: 'VOLT', cooldown: 8, speed: 48, life: 1.6, radius: 0.28,
-    directDamage: 35, splashDamage: 12, splashRadius: 2.5, disruptTime: 3,
+    name: 'VOLT', cooldown: 8, speed: 48, life: 1.6, radius: 0.45,
+    directDamage: 50, splashDamage: 20, splashRadius: 3, disruptTime: 3,
   },
   gravity: {
     name: 'GRAVITY', cooldown: 12, speed: 26, life: 1.3, radius: 0.35,

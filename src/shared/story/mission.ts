@@ -45,6 +45,10 @@ export function missionZone(m: MissionDef): ZoneDef | null {
   return m.objective.kind === 'hold' ? mapById(m.map).zones.find((z) => z.id === (m.objective as { zone: string }).zone) ?? null : null;
 }
 
+/** Ability sources: a kill counts for an ability objective if you hit that enemy with it shortly before they went down. */
+export const ABILITY_SRCS = ['volt', 'storm', 'gravity', 'mine'];
+export const TAG_SECONDS = 6;
+
 export function inZone(z: ZoneDef, p: { x: number; y: number; z: number }) {
   return p.x >= z.min[0] && p.x <= z.max[0] && p.z >= z.min[1] && p.z <= z.max[1] && p.y >= z.yMin && p.y <= z.yMax;
 }
@@ -58,6 +62,8 @@ export class MissionRunner {
   readonly progress: MissionProgress;
   private zone: ZoneDef | null;
   private team: number;
+  /** victim id -> last time you hit them with an ability the objective asks for */
+  private tags = new Map<number, number>();
 
   constructor(private game: Game, readonly mission: MissionDef, private playerId: number) {
     const o = mission.objective;
@@ -74,13 +80,18 @@ export class MissionRunner {
     if (g.mode.phase !== 'live') return;
     pr.elapsed += dt;
     for (const e of g.events) {
+      if (e.t === 'hit' && o.kind === 'kills' && o.src && e.attacker === this.playerId && ABILITY_SRCS.includes(e.src) && o.src.includes(e.src)) this.tags.set(e.target, g.time);
       if (e.t !== 'kill') continue;
       if (e.victim === this.playerId) pr.deaths++;
       if (o.kind === 'kills') {
         const killer = g.get(e.killer), victim = g.get(e.victim);
         if (!killer || !victim || victim.team === this.team) continue;
         const byPlayer = e.killer === this.playerId;
-        if (o.target ? victim.name === o.target && killer.team === this.team : byPlayer && (!o.src || o.src.includes(e.src))) pr.value++;
+        const tag = this.tags.get(e.victim);
+        this.tags.delete(e.victim);
+        // ability objectives: the ability finished them, or you tagged them with it and your team finished them
+        const tagged = tag !== undefined && g.time - tag <= TAG_SECONDS && (killer.team === this.team);
+        if (o.target ? victim.name === o.target && killer.team === this.team : (byPlayer && (!o.src || o.src.includes(e.src))) || tagged) pr.value++;
       }
     }
     if (o.kind === 'teamScore') pr.value = g.mode.scores[this.team];

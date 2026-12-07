@@ -89,9 +89,9 @@ export const MISSIONS: MissionDef[] = [
   },
   {
     id: '1-4', chapter: 1, index: 4, title: 'Live Wire', location: 'East Chamber',
-    briefing: ['REYES: This is Dr. Reyes. I am locked in the east lab. The VOLT emitters still work - they will fry Spectre shield packs.', 'VARGA: Two eliminations with VOLT, operator. Lead your shots.'],
+    briefing: ['REYES: This is Dr. Reyes. I am locked in the east lab. The VOLT emitters still work - they will fry Spectre shield packs.', 'VARGA: Hit two of them with VOLT, then finish them off - any weapon counts if they drop within a few seconds of the shock. Lead your shots.'],
     debrief: 'Reyes is safe for now and hands you a compact Ripper SMG from the lab armoury.',
-    allies: E('easy', 1), enemies: E('easy', 3), forced: { q: 'volt' }, objective: { kind: 'kills', count: 2, src: ['volt', 'storm'], label: 'VOLT eliminations' },
+    allies: E('easy', 1), enemies: E('easy', 3), forced: { q: 'volt' }, objective: { kind: 'kills', count: 2, src: ['volt', 'storm'], label: 'VOLT-shocked eliminations' },
     timeLimit: 300, par: 150, unlocks: ['rk9'], credits: 400, xp: 550,
   },
   {
@@ -125,7 +125,7 @@ export const MISSIONS: MissionDef[] = [
   },
   {
     id: '2-4', chapter: 2, index: 4, title: 'Tripwire', location: 'FOUNDRY · Furnace Row', map: 'foundry',
-    briefing: ['VARGA: An assault squad is coming down the FOUNDRY furnace rows. They always take the same corridor.', 'VARGA: ARC MINE on Q. Two eliminations with mines.'],
+    briefing: ['VARGA: An assault squad is coming down the FOUNDRY furnace rows. They always take the same corridor.', 'VARGA: ARC MINE on Q. Two eliminations with mines - a mine-hit enemy you finish off right after counts too.'],
     debrief: 'The corridor is quiet. You recover a BX-3 Tribolt from the wreckage.',
     allies: E('normal', 1), enemies: E('normal', 4, { pers: 'assault' }), forced: { q: 'mine' }, objective: { kind: 'kills', count: 2, src: ['mine'], label: 'mine eliminations' },
     timeLimit: 360, par: 200, unlocks: ['bx3'], credits: 550, xp: 750,
@@ -162,9 +162,9 @@ export const MISSIONS: MissionDef[] = [
   },
   {
     id: '3-4', chapter: 3, index: 4, title: 'Storm Front', location: 'Reactor Pit',
-    briefing: ['REYES: VOLT plus GRAVITY - fire both together and they fuse into a STORM WELL.', 'VARGA: Two eliminations with STORM WELL. Press F, or Q and E together, when both are ready.'],
+    briefing: ['REYES: VOLT plus GRAVITY - fire both together and they fuse into a STORM WELL.', 'VARGA: Catch two of them in a STORM WELL and finish them. Press F, or Q and E together, when both are ready.'],
     debrief: 'The storm caught them all. Reyes says the reactor answered the storm - that is not supposed to happen.',
-    allies: E('normal', 1), enemies: E('normal', 4), forced: { q: 'volt', e: 'gravity' }, objective: { kind: 'kills', count: 2, src: ['storm'], label: 'STORM WELL eliminations' },
+    allies: E('normal', 1), enemies: E('normal', 4), forced: { q: 'volt', e: 'gravity' }, objective: { kind: 'kills', count: 2, src: ['storm'], label: 'STORM WELL eliminations (caught in the storm)' },
     timeLimit: 480, par: 260, unlocks: [], credits: 900, xp: 1000,
   },
   {

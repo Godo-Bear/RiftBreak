@@ -4,6 +4,8 @@ import { BotManager } from '../src/shared/ai/botManager';
 import { E_ABILITIES, GEAR_IDS, Q_ABILITIES, WEAPON_IDS } from '../src/shared/loadout';
 import { NEXUS_09 } from '../src/shared/map/nexus09';
 import { Game } from '../src/shared/sim/game';
+import { emptyInput } from '../src/shared/sim/types';
+import { POWERS } from '../src/shared/config';
 import type { Player } from '../src/shared/sim/types';
 import { CHAPTERS, MISSIONS, shiftDifficulty, STORY_START, type MissionDef, type UnlockId } from '../src/shared/story/campaign';
 import { missionConfig, MissionRunner, populateMission } from '../src/shared/story/mission';
@@ -94,6 +96,50 @@ describe('mission runner', () => {
     expect(game.mode.endReason).toBe('mission');
     expect(game.mode.winner).toBe(0);
     expect(run.progress.stars).toBe(3);
+  });
+
+  it('ability objectives count enemies you hit with the ability and then finish (VOLT-tagged kills)', () => {
+    const m = mission({ allies: [{ diff: 'easy' }], enemies: [{ diff: 'easy' }, { diff: 'easy' }, { diff: 'easy' }], objective: { kind: 'kills', count: 2, src: ['volt', 'storm'] } });
+    const { game, you, run, step, hit } = setup(m);
+    const ally = game.players.find((p) => p.team === 0 && p.id !== you.id)!;
+    const [e1, e2, e3] = game.players.filter((p) => p.team === 1);
+    const shock = (t: Player) => { game.damage(t, 10, you.id, false, 'volt'); run.step(0); };
+    hit(e1, you.id, 'vk7'); step();
+    expect(run.progress.value).toBe(0); // never shocked: does not count
+    shock(e2); step(30); hit(e2, you.id, 'vk7'); step();
+    expect(run.progress.value).toBe(1); // shocked 1s ago, finished with the rifle
+    shock(e3); step(30 * 8); e3.spawnProtect = 0; hit(e3, ally.id, 'vk7'); step();
+    expect(run.progress.value).toBe(1); // tag expired
+    const t = game.players.find((p) => p.team === 1 && p.alive)!;
+    t.spawnProtect = 0; shock(t); step(10); hit(t, ally.id, 'vk7'); step();
+    expect(run.progress.value).toBe(2); // ally finished an enemy you shocked
+    expect(run.progress.won).toBe(true);
+  });
+
+  it('a VOLT fired at an enemy in the open hits and damages them in the real sim', () => {
+    const m = mission({ allies: [], enemies: [{ diff: 'easy' }], forced: { q: 'volt' }, objective: { kind: 'kills', count: 2, src: ['volt'] } });
+    const { game, bots, you, step } = setup(m);
+    const foe = game.players.find((p) => p.team === 1)!;
+    bots.loadoutOverrides.clear();
+    foe.controller = 'human'; // stand still
+    you.loadout.q = 'volt';
+    // put both in the open on the same floor, 10m apart, you facing the foe
+    const sp = NEXUS_09.spawns.find((s) => s.team === 0)!;
+    you.pos.x = sp.pos.x; you.pos.z = sp.pos.z; you.pos.y = sp.pos.y;
+    foe.pos.x = sp.pos.x - Math.sin(sp.yaw) * 10; foe.pos.y = sp.pos.y; foe.pos.z = sp.pos.z - Math.cos(sp.yaw) * 10;
+    you.vel.x = you.vel.y = you.vel.z = 0; foe.vel.x = foe.vel.y = foe.vel.z = 0;
+    const yaw = Math.atan2(-(foe.pos.x - you.pos.x), -(foe.pos.z - you.pos.z));
+    const hp = foe.health;
+    game.setInput(foe.id, { ...emptyInput(), seq: 1, yaw: foe.yaw });
+    game.setInput(you.id, { ...emptyInput(), seq: 1, yaw, volt: true });
+    const hits: number[] = [];
+    for (let i = 0; i < 30; i++) {
+      step();
+      for (const e of game.events) if (e.t === 'hit' && e.src === 'volt' && e.target === foe.id) hits.push(e.dmg);
+      game.setInput(you.id, { ...emptyInput(), seq: 2 + i, yaw });
+    }
+    expect(hits.length).toBeGreaterThan(0);
+    expect(foe.health).toBeLessThanOrEqual(hp - POWERS.volt.directDamage + 1);
   });
 
   it('target objectives count kills of the named enemy by your team', () => {
