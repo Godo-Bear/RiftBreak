@@ -1,7 +1,7 @@
 import { botName, PERSONALITIES } from '../ai/profiles';
 import type { Difficulty, Personality } from '../sim/types';
 import type { ModeId } from '../modes';
-import { MAP_IDS, type MapId } from '../map/index';
+import { OUTDOOR_MAPS, type MapId } from '../map/index';
 
 export interface SlotPlan {
   team: number;
@@ -120,8 +120,8 @@ export class Matchmaker {
   }
 }
 
-/** Maps that suit a team size (FOUNDRY is built for 1v1 - 3v3). */
-export const mapsForSize = (size: number): MapId[] => MAP_IDS.filter((m) => m !== 'foundry' || size <= 3);
+/** The random / quick-match rotation for a team size: the real-world maps (all suit 2v2 - 5v5). The sci-fi maps are picked by name. */
+export const mapsForSize = (size: number): MapId[] => OUTDOOR_MAPS.filter((m) => m !== 'foundry' || size <= 3);
 
 /**
  * Turn human team assignments into a full roster, filling remaining slots with

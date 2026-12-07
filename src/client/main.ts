@@ -6,6 +6,7 @@ import { TEAM_NAMES } from '../shared/config';
 import type { LobbyState } from '../shared/match/lobby';
 import type { QueueStatus } from '../shared/match/matchmaker';
 import { MAPS, MAP_IDS, MAP_SIZES, mapById, type MapId } from '../shared/map';
+import { mapsForSize } from '../shared/match/matchmaker';
 import { NavGrid } from '../shared/nav/navgrid';
 import type { ServerMsg } from '../shared/net/protocol';
 import type { Difficulty } from '../shared/sim/types';
@@ -339,14 +340,14 @@ class App {
 
   private startPractice(o: PracticeOptions) {
     // missions name their arena; practice uses the menu choice (random picks one that suits the team size)
-    const pool = MAP_IDS.filter((id) => o.teamSize <= 3 || id !== 'foundry');
+    const pool = mapsForSize(o.teamSize);
     const id: MapId = o.mission ? mapById(o.mission.map).id as MapId : this.pracMap === 'random' ? pool[Math.floor(Math.random() * pool.length)] : this.pracMap;
     this.show(`<div class="menu single"><div class="panel"><h2>Loading ${esc(MAPS[id].name)}</h2><div class="note">${esc(MAPS[id].description)}<br>Generating navigation data...</div></div></div>`);
     setTimeout(() => this.beginMatch(new LocalDriver({ ...o, map: id }, this.navFor(id))), 30);
   }
 
   private mapSeg(current: string) { return this.seg('map', ['random', ...MAP_IDS], current, ['RANDOM', ...MAP_IDS.map((m) => MAPS[m].name)]); }
-  private mapDesc(id: string) { return id === 'random' ? 'A random arena each match.' : `${MAPS[id as MapId].description} Best for ${MAP_SIZES[id as MapId]}.`; }
+  private mapDesc(id: string) { return id === 'random' ? 'A random real-world location each match (city, park or street).' : `${MAPS[id as MapId].description} Best for ${MAP_SIZES[id as MapId]}.`; }
 
   async ensureOnline(): Promise<boolean> {
     if (this.net.connected) return true;

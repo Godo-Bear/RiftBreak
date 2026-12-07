@@ -17,6 +17,8 @@ export interface RampDef {
   axis: 'x' | 'z';
   /** Height at the min end and max end of the axis. */
   y0: number; y1: number;
+  /** Optional render style ('stairs', 'slide', 'bowl'...). Visual only. */
+  style?: string;
 }
 
 export interface ZoneDef {
@@ -41,10 +43,25 @@ export interface MapTheme {
   floor: number; wall: number;
   /** Neutral accent (bridges, rails, edge lights) and hazard colour. */
   neutral: number; hazard: number;
-  /** 'ceiling' = indoor girders and lamps, 'space' = open starfield. */
-  sky: 'ceiling' | 'space';
+  /** 'ceiling' = indoor girders and lamps, 'space' = open starfield, 'outdoor' = sky dome, sun and skyline. */
+  sky: 'ceiling' | 'space' | 'outdoor';
   /** Set dressing family for the renderer (visual only; never affects collision). */
-  style?: 'lab' | 'cryo' | 'foundry' | 'orbital';
+  style?: 'lab' | 'cryo' | 'foundry' | 'orbital' | 'city' | 'park' | 'street';
+  /** Outdoor lighting: sky gradient, sun and fill. Defaults to the indoor rig when absent. */
+  outdoor?: OutdoorLight;
+}
+
+export interface OutdoorLight {
+  skyTop: number; skyHorizon: number;
+  sun: number; sunIntensity: number;
+  /** Direction towards the sun (any length). */
+  sunDir: [number, number, number];
+  hemiSky: number; hemiGround: number; hemi: number;
+  ambient: number;
+  /** 0..1 cloud cover painted on the sky dome. */
+  clouds: number;
+  /** Lit windows / street lamps on (dusk, night). */
+  lampsOn?: boolean;
 }
 
 export interface MapDef {

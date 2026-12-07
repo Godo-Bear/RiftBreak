@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { MapDef, SolidDef } from '../../shared/map/types';
 import { dressMap } from './dressing';
+import { buildOutdoor } from './outdoor';
 import { worldBox, wedge } from './geometry';
 import { floorSet, hazardTexture, panelSet, screenTexture, type TexSet } from './textures';
 
@@ -31,6 +32,18 @@ export function buildMap(map: MapDef, quality: 'low' | 'medium' | 'high'): MapVi
   const th = map.theme ?? { background: 0x070b11, fog: 0x070b11, fogDensity: 0.009, floor: 0xb8c2cc, wall: 0xd0d8e0, neutral: CYAN, hazard: 0x38c8ff, sky: 'ceiling' as const };
   const texSize = quality === 'low' ? 256 : 512;
   const aniso = quality === 'high' ? 8 : quality === 'medium' ? 4 : 1;
+  if (th.sky === 'outdoor' && th.outdoor) {
+    // real-world locations have their own renderer (sky, buildings, vehicles, street furniture)
+    const o = buildOutdoor(map, th, quality, texSize, aniso);
+    root.add(o.root);
+    const crate = new THREE.MeshStandardMaterial({ color: 0x4f5a3a, roughness: 0.8, metalness: 0.2 });
+    const base = new THREE.MeshStandardMaterial({ color: 0x3a3e42, roughness: 0.6, metalness: 0.6 });
+    const rings = addCommon(root, map, quality, base, crate, 0.3);
+    return {
+      root,
+      update(t: number, stations: number[]) { o.update(t); stations.forEach((cd, i) => rings[i]?.color.set(cd > 0 ? 0x334a40 : 0x4ff0b0)); },
+    };
+  }
   const dressing = dressMap(map, th, quality, aniso);
 
   const sets = {
@@ -181,29 +194,7 @@ export function buildMap(map: MapDef, quality: 'low' | 'medium' | 'high'): MapVi
     root.add(scr);
   }
 
-  // ---- spawn pads
-  for (const s of map.spawns) {
-    const pad = new THREE.Mesh(new THREE.RingGeometry(0.7, 0.9, 32), new THREE.MeshBasicMaterial({ color: s.team === 0 ? BLUE : ORANGE, transparent: true, opacity: 0.55, toneMapped: false, side: THREE.DoubleSide }));
-    pad.rotation.x = -Math.PI / 2; pad.position.set(s.pos.x, s.pos.y + 0.02, s.pos.z);
-    root.add(pad);
-  }
-
-  // ---- ammo stations
-  const stationRings: THREE.MeshBasicMaterial[] = [];
-  for (const st of map.ammoStations) {
-    const g = new THREE.Group();
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.7, 0.25, 8), mats.pillar);
-    base.position.y = 0.12;
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.0, 0.35), mats.crate);
-    post.position.y = 0.75;
-    const ringMat = new THREE.MeshBasicMaterial({ color: 0x4ff0b0, toneMapped: false, transparent: true, opacity: 0.9 });
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.04, 6, 24), ringMat);
-    ring.rotation.x = Math.PI / 2; ring.position.y = 1.35;
-    stationRings.push(ringMat);
-    g.add(base, post, ring);
-    g.position.set(st.x, st.y, st.z);
-    root.add(g);
-  }
+  const stationRings = addCommon(root, map, quality, mats.pillar, mats.crate);
 
   // ---- landmark (reactor or antenna; collision is the box in the MapDef)
   const rings: THREE.Mesh[] = [];
@@ -261,13 +252,6 @@ export function buildMap(map: MapDef, quality: 'low' | 'medium' | 'high'): MapVi
     root.add(pool, edge);
   }
 
-  // ---- lights
-  for (const l of map.lights) {
-    const pl = new THREE.PointLight(l.color, l.intensity * (quality === 'low' ? 0.8 : 1), l.distance, 1.6);
-    pl.position.set(l.pos.x, l.pos.y, l.pos.z);
-    root.add(pl);
-  }
-
   root.add(dressing.root);
 
   return {
@@ -280,4 +264,34 @@ export function buildMap(map: MapDef, quality: 'low' | 'medium' | 'high'): MapVi
       stations.forEach((cd, i) => { const m = stationRings[i]; if (m) { m.color.set(cd > 0 ? 0x334a40 : 0x4ff0b0); } });
     },
   };
+}
+
+/** Spawn pads, ammo stations and the map's point lights (shared by every renderer). Returns the station rings. */
+function addCommon(root: THREE.Group, map: MapDef, quality: 'low' | 'medium' | 'high', baseMat: THREE.Material, postMat: THREE.Material, padOpacity = 0.55) {
+  for (const s of map.spawns) {
+    const pad = new THREE.Mesh(new THREE.RingGeometry(0.7, 0.9, 32), new THREE.MeshBasicMaterial({ color: s.team === 0 ? BLUE : ORANGE, transparent: true, opacity: padOpacity, toneMapped: false, side: THREE.DoubleSide, depthWrite: false }));
+    pad.rotation.x = -Math.PI / 2; pad.position.set(s.pos.x, s.pos.y + 0.02, s.pos.z);
+    root.add(pad);
+  }
+  const stationRings: THREE.MeshBasicMaterial[] = [];
+  for (const st of map.ammoStations) {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.7, 0.25, 8), baseMat);
+    base.position.y = 0.12;
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.0, 0.35), postMat);
+    post.position.y = 0.75;
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0x4ff0b0, toneMapped: false, transparent: true, opacity: 0.9 });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.04, 6, 24), ringMat);
+    ring.rotation.x = Math.PI / 2; ring.position.y = 1.35;
+    stationRings.push(ringMat);
+    g.add(base, post, ring);
+    g.position.set(st.x, st.y, st.z);
+    root.add(g);
+  }
+  for (const l of map.lights) {
+    const pl = new THREE.PointLight(l.color, l.intensity * (quality === 'low' ? 0.8 : 1), l.distance, 1.6);
+    pl.position.set(l.pos.x, l.pos.y, l.pos.z);
+    root.add(pl);
+  }
+  return stationRings;
 }

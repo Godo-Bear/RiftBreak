@@ -4,7 +4,7 @@ import { botName, PERSONALITIES } from '../src/shared/ai/profiles';
 import { PLAYER } from '../src/shared/config';
 import { Lobby } from '../src/shared/match/lobby';
 import { mapsForSize } from '../src/shared/match/matchmaker';
-import { isMapId, MAP_IDS, MAPS, mapById } from '../src/shared/map/index';
+import { isMapId, MAP_IDS, MAPS, mapById, OUTDOOR_MAPS } from '../src/shared/map/index';
 import { NavGrid } from '../src/shared/nav/navgrid';
 import { Pathfinder } from '../src/shared/nav/pathfinder';
 import { Game } from '../src/shared/sim/game';
@@ -81,14 +81,14 @@ describe('maps', () => {
     });
   }
 
-  it('lobby map choice reaches the match plan; random picks a map suited to the team size', () => {
+  it('lobby map choice reaches the match plan; random picks from the real-world rotation', () => {
     const l = new Lobby('ABCD', 'h', 'Host', 2);
     expect(l.configure('h', { map: 'cryo7' })).toBeNull();
     expect((l.start('h') as { map: string }).map).toBe('cryo7');
     l.configure('h', { map: 'random', teamSize: 5 });
-    for (let i = 0; i < 20; i++) expect((l.start('h') as { map: string }).map).not.toBe('foundry');
-    expect(mapsForSize(2)).toContain('foundry');
-    expect(mapsForSize(4)).not.toContain('foundry');
+    for (let i = 0; i < 20; i++) expect(OUTDOOR_MAPS).toContain((l.start('h') as { map: string }).map);
+    for (const n of [1, 3, 5]) expect(mapsForSize(n)).toEqual(OUTDOOR_MAPS);
+    expect(MAP_IDS).toEqual(expect.arrayContaining(['nexus09', 'cryo7', 'helix', 'foundry'])); // still selectable by name
   });
 
   it('missions on other maps reference zones that exist there', () => {
@@ -96,6 +96,6 @@ describe('maps', () => {
       expect(mapById(m.map).id).toBe(m.map ?? 'nexus09');
       if (m.objective.kind === 'hold') expect(missionZone(m), m.id).not.toBeNull();
     }
-    expect(new Set(MISSIONS.map((m) => m.map ?? 'nexus09')).size).toBe(MAP_IDS.length);
+    expect(new Set(MISSIONS.map((m) => m.map ?? 'nexus09')).size).toBe(MAP_IDS.length - OUTDOOR_MAPS.length); // every facility map hosts missions
   });
 });

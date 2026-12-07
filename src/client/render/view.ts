@@ -48,6 +48,10 @@ export class SceneView {
   private vmSlot = -1;
   private slashT = 0;
   private glow: THREE.Texture;
+  private hemi = new THREE.HemisphereLight(0x9cc4ff, 0x2a2420, 0.6);
+  private ambient = new THREE.AmbientLight(0x404a58, 0.4);
+  private sun = new THREE.DirectionalLight(0xdfe9ff, 1.1);
+  private bloom: UnrealBloomPass | null = null;
   private t = 0;
   fov = 78;
   // viewmodel animation state
@@ -86,18 +90,18 @@ export class SceneView {
     pmrem.dispose();
     this.scene.environment = env;
     this.scene.environmentIntensity = 0.3;
-    this.scene.add(new THREE.HemisphereLight(0x9cc4ff, 0x2a2420, 0.6));
-    this.scene.add(new THREE.AmbientLight(0x404a58, 0.4));
-    const sun = new THREE.DirectionalLight(0xdfe9ff, 1.1);
+    this.scene.add(this.hemi, this.ambient);
+    const sun = this.sun;
     sun.position.set(20, 40, 12);
     if (quality === 'high') {
       sun.castShadow = true;
       sun.shadow.mapSize.set(2048, 2048);
       const c = sun.shadow.camera as THREE.OrthographicCamera;
-      c.left = -50; c.right = 50; c.top = 50; c.bottom = -50; c.near = 1; c.far = 100;
+      c.left = -58; c.right = 58; c.top = 58; c.bottom = -58; c.near = 1; c.far = 180;
       sun.shadow.bias = -0.0005;
+      sun.shadow.normalBias = 0.03;
     }
-    this.scene.add(sun);
+    this.scene.add(sun, sun.target);
     this.world = new World(map);
     this.mapVis = buildMap(map, quality);
     this.scene.add(this.mapVis.root);
@@ -116,9 +120,11 @@ export class SceneView {
     if (quality !== 'low') {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(512, 512), quality === 'high' ? 0.7 : 0.55, 0.5, 0.82));
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), quality === 'high' ? 0.7 : 0.55, 0.5, 0.82);
+      this.composer.addPass(this.bloom);
       this.composer.addPass(new OutputPass());
     }
+    this.applyTheme(map);
     this.resize();
     addEventListener('resize', () => this.resize());
   }
@@ -170,6 +176,16 @@ export class SceneView {
     const fog = this.scene.fog as THREE.FogExp2;
     fog.color.setHex(th?.fog ?? 0x070b11);
     fog.density = (th?.fogDensity ?? 0.009) * (this.quality === 'low' ? 1.3 : 1);
+    // lighting rig: outdoor maps bring their own sun and sky light, indoor maps use the facility rig
+    const o = th?.outdoor;
+    this.hemi.color.setHex(o?.hemiSky ?? 0x9cc4ff); this.hemi.groundColor.setHex(o?.hemiGround ?? 0x2a2420); this.hemi.intensity = o?.hemi ?? 0.6;
+    this.ambient.color.setHex(o ? 0xffffff : 0x404a58); this.ambient.intensity = o?.ambient ?? 0.4;
+    this.sun.color.setHex(o?.sun ?? 0xdfe9ff); this.sun.intensity = o?.sunIntensity ?? 1.1;
+    if (o) this.sun.position.set(...o.sunDir).normalize().multiplyScalar(90); else this.sun.position.set(20, 40, 12);
+    this.scene.environmentIntensity = o ? 0.55 : 0.3;
+    this.renderer.toneMappingExposure = o ? 1.0 : 1.15;
+    // bright skies must not bloom; emissive lamps and fire still do
+    if (this.bloom) { this.bloom.threshold = o ? 0.97 : 0.82; this.bloom.strength = (this.quality === 'high' ? 0.7 : 0.55) * (o ? 0.6 : 1); }
   }
 
   private vmCache = new Map<string, ViewModel>();
