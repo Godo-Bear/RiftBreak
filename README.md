@@ -11,9 +11,13 @@ and four difficulties and follow the same rules as players.
   coolant trench) · HELIX ARRAY (floating orbital decks, falling off is fatal) · FOUNDRY (compact smelting works around
   a molten channel, best for 1v1–3v3). The story campaign is fought in the facilities.
 * **Appearance:** choose your operator's build, skin tone, hair and hair colour, top and colour, trousers, headgear
-  and face gear (all free; Main Menu → Appearance). Everyone sees it online; bots get random looks. The team is
+  and face gear (all free; Home → Appearance). Everyone sees it online; bots get random looks. The team is
   always shown by a glowing armband and patch. Characters are built from primitive shapes, not authored models.
-* **Drop-in 3D models:** props on the real-world maps can be replaced with `.glb` files — see `docs/MODELS.md`.
+* **Home screen:** a slow street-level camera tour of one of the real-world maps, your own operator standing with
+  your current loadout, Quick Match / Story (with your next mission) / Practice / Private Match, and tabs for
+  Loadout, Appearance, Shop and Rift Pass.
+* **Drop-in 3D models:** props on the real-world maps can be replaced with `.glb` files — see `docs/MODELS.md`, which also lists every
+  model the whole game could use.
 * **Modes:** Team Clash · Arsenal Run (every kill swaps your gun down a ladder; a knife kill at the end wins) ·
   Low-G Clash (35% gravity) · Overcharge (ability cooldowns ×0.35). All modes work online and offline with bots.
 * **Loadout phase:** every match opens with a 30 s loadout screen (skipped as soon as every human is ready).

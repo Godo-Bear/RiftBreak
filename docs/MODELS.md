@@ -44,6 +44,42 @@ Buildings, walls, floors, stairs, slides and the overpass are map geometry, not 
   (`animateOperator` in `src/client/render/models.ts`) or Mixamo animations played through `THREE.AnimationMixer`, and
   the appearance options would have to be rebuilt as model variants. That is a code change, not a drop-in.
 
+## The full list for the whole game
+Everything the game draws, and which model would replace it. **Drop-in** means it works today through
+`manifest.json`; **needs code** means the game has to be changed to load it (ask and it can be added).
+
+| # | What | How many | Status | Notes |
+|---|---|---|---|---|
+| 1 | Rigged human character (player/bot body) | 1 base, ideally male + female | needs code | Humanoid skeleton (Mixamo-compatible). Biggest visual upgrade. |
+| 2 | Character animations | ~12 clips | needs code | From [Mixamo](https://www.mixamo.com) (free): idle, walk, run, strafe left/right, run backwards, crouch, jump, fall, death, rifle aim, rifle fire, reload. |
+| 3 | First-person arms | 1 rigged pair | needs code | Shown on screen all the time; keep under ~5k tris. |
+| 4 | Weapons (first and third person) | 8 | needs code | VK-7 assault rifle · RK-9 SMG · LS-3 marksman rifle with scope · BV-12 pump shotgun · BX-3 burst rifle · HX-2 light machine gun · P4 pistol · combat knife. One model each; the same mesh can be used in hand and on the character. |
+| 5 | Power gadgets | 4 small props | needs code | VOLT bolt (glowing orb is fine as is), GRAVITY grenade, ARC MINE (a disc mine), MEND emitter. Low priority; the effects matter more than the mesh. |
+| 6 | Vehicles | 5–6 | drop-in | `car`, `carWreck`, `taxi`, `van`, `truck`, `bus`. |
+| 7 | Street furniture | ~12 | drop-in | `lamppost`, `bench`, `busstop`, `mailbox`, `dumpster`, `jersey` (concrete barrier), `crate`, `sandbag`, `firebarrel`, `planter`, `container`, `rubble`. |
+| 8 | Park and playground | ~9 | drop-in | `tree`, `hedge`, `swingpost`, `rider`, `dome`, `hoop`, `kiosk`, `ballrack`, `post`. |
+| 9 | Shop interiors | 3 | drop-in | `shelf`, `shelfLow`, `counter`. |
+| 10 | Sci-fi maps (NEXUS-09, CRYO-7, HELIX, FOUNDRY) | crates, terminals, pipes, consoles | needs code | These maps have no model slots yet; they are out of the default rotation, so lowest priority. |
+
+Suggested order: 4 (weapons) → 1–3 (character, animations, arms) → 6–9 (drop-in props, any time) → 5 → 10.
+
+### Weapons (item 4)
+* [Low-Poly Weapon Asset Pack — r2detta](https://sketchfab.com/3d-models/low-poly-weapon-asset-pack-762c43cc1532421eb0452b64e2bdd483) — rifles, snipers, shotguns, pistols, machine guns; untextured (the game can colour it). Best single pack for all 8.
+* [Low poly guns pack 2 — MedSamer](https://sketchfab.com/3d-models/low-poly-guns-pack-2-fb1083f11e07489cba81ac7739e89a76) — 9 guns incl. a shotgun.
+* [Lowpoly Simple Weapons Pack — BetelgeuseMan](https://sketchfab.com/3d-models/lowpoly-simple-weapons-pack-cacccaacd0fe40caac502e4de3e79cee) — rifle, SMG, pistol; very light (~680 tris).
+* [Stylized Low Poly Toon Weapon Pack — Kelni](https://sketchfab.com/3d-models/stylized-low-poly-toon-weapon-pack-684b7b97999e46acbd6a90a4ecbb1471) — includes a combat knife and a grenade; cartoon style.
+* Avoid real-brand replicas with logos; pick generic designs that fit invented names like VK-7.
+
+### First-person arms (item 3)
+* [Rigged Low Poly FPS Hands — hvarley](https://sketchfab.com/3d-models/rigged-low-poly-fps-hands-c0d32b85e1ff4c4aa710d416545104b1) — CC BY (the gun in the scene is not theirs).
+* [First Person arms — DJMaesen](https://sketchfab.com/3d-models/first-person-arms-e3c42c05b22944e5839deb8e003f0987) — ~7.2k tris, 2K textures.
+* [Low-poly FPS Arms (Rigged) — INKXO](https://sketchfab.com/3d-models/low-poly-fps-arms-rigged-ae2aab6803334a52b0ad517c3489b5a3) — ~4k tris; licence not confirmed, check the page.
+
+### Sci-fi maps (item 10)
+* [Sci-Fi Interior Pack LowPoly — noahm1216](https://sketchfab.com/3d-models/sci-fi-interior-pack-lowpoly-a56f351b52c345e988f4bba7004262f0) — crates and a terminal; its description and licence field disagree, check before use.
+* [Low Poly Functional Props – Sci-Fi Mission Pack](https://sketchfab.com/3d-models/low-poly-functional-props-sci-fi-mission-pack-a08155f445b64e4b8fd9ebbd60408bfd) — switches, levers, panels.
+* Not usable: [Sci-fi Props Pack — Xavi Pujadas](https://sketchfab.com/3d-models/sci-fi-props-pack-87755887f46e4af7a78bffd21ca7b86a) is NonCommercial-NoDerivs.
+
 ## Licences — read before downloading
 * **CC BY (Attribution)**: free to use, including commercially, but you **must credit the author** (name, model title,
   link, licence). Add the credit to `docs/ASSETS.md` and, if you publish the game, to an in-game credits screen.

@@ -16,7 +16,14 @@ export class LookPreview {
   private raf = 0;
   private last = performance.now();
 
-  constructor(private canvas: HTMLCanvasElement) {
+  private spin: boolean;
+  private rest = -0.45;
+  private weapon: string = 'vk7';
+
+  /** `stage`: draw the floor disc. `spin`: turn slowly on its own. `yaw`: starting angle. */
+  constructor(private canvas: HTMLCanvasElement, opts: { stage?: boolean; spin?: boolean; yaw?: number } = {}) {
+    this.spin = opts.spin ?? true;
+    if (opts.yaw !== undefined) this.yaw = this.rest = opts.yaw;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -29,7 +36,7 @@ export class LookPreview {
     const key = new THREE.DirectionalLight(0xfff1e0, 2.2); key.position.set(2, 3, -2); this.scene.add(key);
     const rim = new THREE.DirectionalLight(0x9fc8ff, 1.2); rim.position.set(-2, 2, 2); this.scene.add(rim);
     const floor = new THREE.Mesh(new THREE.CircleGeometry(0.7, 40), new THREE.MeshStandardMaterial({ color: 0x1a1f26, roughness: 0.9 }));
-    floor.rotation.x = -Math.PI / 2; this.scene.add(floor);
+    floor.rotation.x = -Math.PI / 2; if (opts.stage ?? true) this.scene.add(floor);
     this.camera.position.set(0, 1.15, -4.1); this.camera.lookAt(0, 0.95, 0);
     canvas.addEventListener('pointerdown', (e) => { this.drag = e.clientX; canvas.setPointerCapture(e.pointerId); });
     canvas.addEventListener('pointermove', (e) => { if (this.drag !== null) { this.yaw += (e.clientX - this.drag) * 0.012; this.drag = e.clientX; } });
@@ -38,10 +45,11 @@ export class LookPreview {
     loop();
   }
 
-  set(team: number, armor: number, look: number, skin: number) {
+  set(team: number, armor: number, look: number, skin: number, weapon = this.weapon) {
+    this.weapon = weapon;
     if (this.rig) this.scene.remove(this.rig.root);
     this.rig = buildOperator(team, armor, look);
-    setRigWeapon(this.rig, 'vk7', skin);
+    setRigWeapon(this.rig, weapon as Parameters<typeof setRigWeapon>[1], skin);
     this.scene.add(this.rig.root);
   }
 
@@ -53,7 +61,10 @@ export class LookPreview {
       this.renderer.setSize(w, h, false);
       this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
     }
-    if (this.drag === null) this.yaw += dt * 0.35;
+    if (this.drag === null) {
+      if (this.spin) this.yaw += dt * 0.35;
+      else this.yaw += (this.rest - this.yaw) * Math.min(1, dt * 1.5); // drift back to the pose
+    }
     if (this.rig) {
       this.rig.root.rotation.y = this.yaw;
       animateOperator(this.rig, dt, 0, -0.15, false, true, true);

@@ -52,6 +52,9 @@ function itemName(id: string): string {
 /** Which mission unlocks an item in the campaign. */
 const storyUnlockMission = (id: string) => MISSIONS.find((m) => m.unlocks.includes(id as UnlockId))?.id;
 
+/** Where the menu backdrop is, for the label on the home screen. */
+const PLACE_LABEL: Record<string, string> = { ashfall: 'Abandoned city', grove: 'Park & playground', kingsway: 'City high street' };
+
 class App {
   readonly ui = document.getElementById('ui')!;
   readonly canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -88,7 +91,7 @@ class App {
   private resultShown = false;
 
   constructor() {
-    this.view = new SceneView(this.canvas, MAPS.ashfall, this.settings.quality);
+    this.view = new SceneView(this.canvas, MAPS[(['ashfall', 'grove', 'kingsway'] as const)[Math.floor(Math.random() * 3)]], this.settings.quality);
     this.view.fov = this.settings.fov;
     this.input = new InputManager(this.canvas);
     this.input.settings.sensitivity = this.settings.sensitivity;
@@ -105,7 +108,7 @@ class App {
     };
     this.account.onChange = () => this.refreshAccountCard();
     this.mainMenu();
-    void this.account.resume().then(() => { if (this.account.user) this.useAccountName(); if (this.screen?.querySelector('.home')) this.mainMenu(); });
+    void this.account.resume().then(() => { if (this.account.user) this.useAccountName(); if (this.screen?.querySelector('.home2')) this.mainMenu(); });
     requestAnimationFrame(() => this.frame());
     // expose a tiny debug/test surface (used by the automated browser smoke test)
     (window as unknown as { riftbreak: unknown }).riftbreak = this;
@@ -142,24 +145,51 @@ class App {
 
   mainMenu(err = '') {
     this.input.enabled = false; this.input.unlock();
-    const u = this.account.user;
-    this.show(`<div class="menu home">
-      <div class="brand"><h1 class="logo">RIFTBREAK</h1><div class="tag">Fuse your powers · Break the rift</div>
-        <div class="brief">Pick two weapons and two powers - combine <b style="color:#7fe3ff">VOLT</b> and <b style="color:#c58bff">GRAVITY</b> into a <b style="color:#ffd34d">STORM WELL</b>. Fight through the 25-mission story campaign to unlock your arsenal, or jump into multiplayer on four arenas with every weapon and power available.</div>
-        <div class="acct" id="acct">${this.accountCard()}</div></div>
-      <div class="panel deploy"><h2>Deploy <span class="sub">TIER ${this.progress.tier}/${PASS_TIERS} · <span class="credits">${this.progress.p.credits} CR</span></span></h2>
-        ${u ? `<div class="row callsign"><label>Callsign</label><b>${esc(u.username)}</b></div>` : `<div class="row callsign"><label>Callsign</label><input type="text" id="name" maxlength="16" value="${esc(this.settings.name)}"></div>`}
-        <div class="tiles">
-          <button class="btn tile primary" data-a="story"><span>Story Campaign</span><small>${this.storyProgressLabel()}</small></button>
-          <button class="btn tile primary" data-a="quick"><span>Quick Match</span><small>Online · bots fill slots</small></button>
-          <button class="btn tile" data-a="practice"><span>Practice</span><small>Offline vs bots</small></button>
-          <button class="btn tile" data-a="private"><span>Private Match</span><small>Lobby code</small></button>
+    const u = this.account.user, pr = this.progress, lo = pr.loadout;
+    const done = MISSIONS.filter((m) => pr.cleared(m.id)).length;
+    const next = MISSIONS.find((m) => !pr.cleared(m.id) && pr.missionOpen(m));
+    const place = PLACE_LABEL[this.view.map.id];
+    const chip = (k: string, v: string, cls = '') => `<div class="chip ${cls}"><small>${k}</small><b>${esc(v)}</b></div>`;
+    const el = this.show(`<div class="home2">
+      <header class="topbar">
+        <div class="mark"><span class="logo">RIFT<em>BREAK</em></span><span class="tag">Fuse your powers · Break the rift</span></div>
+        <nav class="tabs">
+          <button class="btn tab" data-a="loadout">Loadout</button>
+          <button class="btn tab" data-a="look">Appearance</button>
+          <button class="btn tab" data-a="shop">Shop</button>
+          <button class="btn tab" data-a="pass">Rift Pass</button>
+        </nav>
+        <div class="me">
+          <div class="who">${u ? `<b class="callname">${esc(u.username)}</b>` : `<input type="text" id="name" maxlength="16" value="${esc(this.settings.name)}" aria-label="Callsign">`}
+            <div class="lvl"><span>TIER ${pr.tier}/${PASS_TIERS}</span><i><em style="width:${Math.round(pr.tierProgress * 100)}%"></em></i></div></div>
+          <div class="credits">${pr.p.credits} CR</div>
+          <button class="btn icon" data-a="settings" aria-label="Settings" title="Settings">&#9881;</button>
         </div>
-        <div class="trio"><button class="btn" data-a="loadout">Loadout</button><button class="btn" data-a="shop">Shop</button><button class="btn" data-a="pass">Rift Pass</button></div>
-        <div class="trio"><button class="btn" data-a="look">Appearance</button><button class="btn ghost" data-a="settings">Settings</button><button class="btn ghost" data-a="controls">Controls</button></div>
+      </header>
+      <section class="play">
+        <div class="kicker">Play</div>
+        <button class="btn big primary" data-a="quick"><span>Quick Match</span><small>Online · real streets, parks and ruins · bots fill empty slots</small></button>
+        <button class="btn big story" data-a="story"><span>Story Campaign</span>
+          <small>${next ? `Next: ${esc(next.id)} ${esc(next.title)}` : this.storyProgressLabel()}</small>
+          <i class="bar"><em style="width:${Math.round((done / MISSIONS.length) * 100)}%"></em></i><small class="sub">${done}/${MISSIONS.length} missions · ${pr.storyStars} stars · offline</small></button>
+        <div class="duo"><button class="btn mid" data-a="practice"><span>Practice</span><small>Offline vs bots</small></button>
+          <button class="btn mid" data-a="private"><span>Private Match</span><small>Play with friends</small></button></div>
         <div class="err">${esc(err)}</div>
-      </div></div>`);
+      </section>
+      <section class="operator">
+        <canvas id="homecv" aria-label="Your character"></canvas>
+        <div class="kit">${chip('Primary', WEAPONS[lo.primary].short)}${chip('Secondary', WEAPONS[lo.secondary].short)}${chip('Q', ABILITY_INFO[lo.q].name, 'q')}${chip('E', ABILITY_INFO[lo.e].name, 'e')}</div>
+      </section>
+      <footer class="foot">
+        <div class="acct" id="acct">${this.accountCard()}</div>
+        <div class="where">${place ? `<b>${esc(this.view.map.name)}</b><span>${place}</span>` : ''}</div>
+        <button class="btn ghost small" data-a="controls">Controls</button>
+      </footer></div>`, 'screen homescreen');
     this.bindAccountCard();
+    el.querySelector<HTMLElement>('[data-a=quick]')?.focus({ preventScroll: true });
+    const preview = new LookPreview(el.querySelector('#homecv') as HTMLCanvasElement, { stage: false, spin: false, yaw: -0.5 });
+    preview.set(0, pr.p.equip.armor, encodeLook(pr.look), pr.p.equip.skin, lo.primary);
+    this.screenCleanup = () => preview.dispose();
     const name = this.screen!.querySelector('#name') as HTMLInputElement | null;
     name?.addEventListener('change', () => { this.settings.name = name.value.trim().slice(0, 16) || DEFAULTS.name; this.save(); });
     this.on('[data-a=story]', () => this.campaignScreen());

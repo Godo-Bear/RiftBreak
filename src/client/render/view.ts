@@ -28,6 +28,15 @@ const CLOAK = {
   far: new THREE.MeshBasicMaterial({ color: 0xc8d8ff, transparent: true, opacity: 0.035, depthWrite: false }),
 };
 
+/** Menu backdrop shots per map: [camera, look-at, push-in metres]. Positions are in open space. */
+type Shot = [[number, number, number], [number, number, number], number];
+const SHOT_SECONDS = 11;
+const MENU_SHOTS: Record<string, Shot[]> = {
+  ashfall: [[[-6, 1.7, -9], [10, 1.2, 4], 3], [[10, 2, 30], [-4, 1.5, 0], 4], [[-4, 1.7, -30], [2, 1.5, 0], 4]],
+  kingsway: [[[-3, 1.7, -32], [0, 2, 0], 4], [[-18, 6.1, -2], [10, 4, 2], 3], [[0, 8, 42], [0, 1, 0], 4], [[5, 1.7, -12], [-2, 1.5, 8], 3]],
+  grove: [[[-3, 1.7, -26], [0, 1.5, 0], 4], [[24, 9, -34], [0, 0, 2], 4], [[18, 2, -22], [0, 1, 4], 2]],
+};
+
 export class SceneView {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -55,6 +64,7 @@ export class SceneView {
   private sun = new THREE.DirectionalLight(0xdfe9ff, 1.1);
   private bloom: UnrealBloomPass | null = null;
   private t = 0;
+  private exposure = 1.15;
   fov = 78;
   // viewmodel animation state
   private recoil = 0;
@@ -185,7 +195,7 @@ export class SceneView {
     this.sun.color.setHex(o?.sun ?? 0xdfe9ff); this.sun.intensity = o?.sunIntensity ?? 1.1;
     if (o) this.sun.position.set(...o.sunDir).normalize().multiplyScalar(90); else this.sun.position.set(20, 40, 12);
     this.scene.environmentIntensity = o ? 0.55 : 0.3;
-    this.renderer.toneMappingExposure = o ? 1.0 : 1.15;
+    this.renderer.toneMappingExposure = this.exposure = o ? 1.0 : 1.15;
     // bright skies must not bloom; emissive lamps and fire still do
     if (this.bloom) { this.bloom.threshold = o ? 0.97 : 0.82; this.bloom.strength = (this.quality === 'high' ? 0.7 : 0.55) * (o ? 0.6 : 1); }
   }
@@ -221,21 +231,35 @@ export class SceneView {
   /** Fixed camera for the menu backdrop (used by the map screenshot tool). */
   debugCam: { pos: [number, number, number]; look: [number, number, number] } | null = null;
 
-  /** Menu backdrop: slow cinematic orbit around the reactor. */
+  /** Menu backdrop: slow street-level push-in shots on the real-world maps (fade through black
+   *  between shots); other maps get a slow orbit. */
   renderMenu(dt: number) {
     this.t += dt;
-    const a = this.t * 0.06;
+    const shots = MENU_SHOTS[this.map.id];
+    let fade = 1;
     if (this.debugCam) {
       const c = this.debugCam;
       this.camera.position.set(c.pos[0], c.pos[1], c.pos[2]); this.camera.lookAt(c.look[0], c.look[1], c.look[2]);
+    } else if (shots) {
+      const i = Math.floor(this.t / SHOT_SECONDS) % shots.length, k = (this.t % SHOT_SECONDS) / SHOT_SECONDS;
+      const [pos, look, push] = shots[i];
+      const dx = look[0] - pos[0], dy = look[1] - pos[1], dz = look[2] - pos[2], len = Math.hypot(dx, dy, dz) || 1;
+      const d = k * (2 - k) * push * 0.5 + k * push * 0.5; // forward only, easing out
+      this.camera.position.set(pos[0] + (dx / len) * d, pos[1] + (dy / len) * d + Math.sin(this.t * 0.7) * 0.04, pos[2] + (dz / len) * d);
+      this.camera.lookAt(look[0], look[1], look[2]);
+      const edge = Math.min(k, 1 - k) * SHOT_SECONDS; // seconds from a cut
+      fade = Math.min(1, edge / 0.6);
     } else {
+      const a = this.t * 0.06;
       this.camera.position.set(Math.sin(a) * 26, 9 + Math.sin(this.t * 0.2) * 1.5, Math.cos(a) * 26);
       this.camera.lookAt(0, 1, 0);
     }
-    this.camera.fov = 60; this.camera.updateProjectionMatrix();
+    this.renderer.toneMappingExposure = this.exposure * fade;
+    this.camera.fov = 55; this.camera.updateProjectionMatrix();
     this.mapVis.update(this.t, []);
     for (const av of this.avatars.values()) av.rig.root.visible = false;
     this.draw(false);
+    this.renderer.toneMappingExposure = this.exposure;
   }
 
   renderMatch(dt: number, d: MatchDriver, look: { yaw: number; pitch: number }) {
