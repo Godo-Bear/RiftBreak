@@ -21,7 +21,7 @@
   reachable, every zone walkable, no nav node inside geometry, a 3v3 hard-bot match to a result with no shots through
   walls; lobby map choice reaches the match plan; story missions on other maps reference zones that exist there.
   `npx tsx tools/maps-check.ts [mapId] [teamSize]` prints a longer per-map report, and
-  `npm run build && NODE_PATH=$(npm root -g) node tools/map-shots.mjs <outDir>` renders every map from fixed viewpoints.
+  `npm run build && NODE_PATH=$(npm root -g) node tools/map-shots.mjs <outDir> [quality] [mapId,mapId]` renders every map (or the listed ones) from fixed viewpoints.
   Every visible liquid surface must be covered by a damaging hazard.
 * `tests/perception.test.ts` — no wallhacks (25 random occluded placements), FOV, last-known-position memory,
   reaction delay, hearing through walls, teammate sounds ignored.

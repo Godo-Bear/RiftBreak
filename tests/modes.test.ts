@@ -1,7 +1,7 @@
 // Game modes, loadout phase, cosmetics encoding and mode-aware matchmaking.
 import { describe, expect, it } from 'vitest';
 import { PLAYER, POWERS } from '../src/shared/config';
-import { decodeCosmetic, encodeCosmetic } from '../src/shared/cosmetics';
+import { decodeCosmetic, decodeLook, DEFAULT_LOOK, encodeCosmetic, encodeLook, LOOK_KEYS, LOOK_OPTIONS, lookFromSeed, type Look } from '../src/shared/cosmetics';
 import { decodeLoadout, encodeLoadout } from '../src/shared/loadout';
 import { createHeadlessMatch } from '../src/shared/match/headless';
 import { Lobby } from '../src/shared/match/lobby';
@@ -108,10 +108,30 @@ describe('game modes', () => {
 
 describe('cosmetics and encoding', () => {
   it('round-trips cosmetics and rejects junk', () => {
-    expect(decodeCosmetic(encodeCosmetic(3, 5))).toEqual({ skin: 3, armor: 5 });
-    expect(decodeCosmetic(-1)).toEqual({ skin: 0, armor: 0 });
-    expect(decodeCosmetic('x')).toEqual({ skin: 0, armor: 0 });
+    const def = encodeLook(DEFAULT_LOOK);
+    expect(decodeCosmetic(encodeCosmetic(3, 5))).toEqual({ skin: 3, armor: 5, look: def });
+    expect(decodeCosmetic(-1)).toEqual({ skin: 0, armor: 0, look: def });
+    expect(decodeCosmetic('x')).toEqual({ skin: 0, armor: 0, look: def });
     expect(decodeCosmetic(255).skin).toBeLessThan(16);
+    expect(decodeCosmetic(53).look).toBe(def); // codes from older clients (no look) get the default look
+  });
+
+  it('appearance: every option of every field round-trips through the cosmetic code, and junk is clamped', () => {
+    for (const k of LOOK_KEYS) for (let i = 0; i < LOOK_OPTIONS[k].length; i++) {
+      const l = { ...DEFAULT_LOOK, [k]: i };
+      const c = encodeCosmetic(8, 8, encodeLook(l));
+      expect(Number.isSafeInteger(c)).toBe(true);
+      expect(decodeLook(decodeCosmetic(c).look), `${k}=${i}`).toEqual(l);
+      expect(decodeCosmetic(c).skin).toBe(8);
+    }
+    const zero = Object.fromEntries(LOOK_KEYS.map((k) => [k, 0])) as unknown as Look;
+    expect(decodeLook(decodeCosmetic(encodeCosmetic(0, 0, encodeLook(zero))).look)).toEqual(zero); // all-zero look is not "no look"
+    const max = Object.fromEntries(LOOK_KEYS.map((k) => [k, LOOK_OPTIONS[k].length - 1])) as unknown as Look;
+    expect(decodeLook(decodeCosmetic(encodeCosmetic(8, 8, encodeLook(max))).look)).toEqual(max);
+    expect(decodeLook(2 ** 30)).toEqual(DEFAULT_LOOK);
+    expect(decodeLook(encodeLook({ ...DEFAULT_LOOK, face: 99 })).face).toBe(0);
+    // bots get varied looks
+    expect(new Set([1, 2, 3, 4, 5, 6].map((i) => encodeLook(lookFromSeed(i)))).size).toBeGreaterThan(4);
   });
 
   it('cosmetics and arsenal stage travel in the player snapshot; cosmetics never change gameplay', () => {

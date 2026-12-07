@@ -25,7 +25,8 @@ import { PASS, PASS_ONLY, PASS_TIERS, Progress, rewardLabel, STORY_ONLY, XP_PER_
 import { CHAPTERS, MISSIONS, objectiveText, STORY_DIFFICULTY, type MissionDef, type StoryDifficulty, type UnlockId } from '../shared/story/campaign';
 import { missionZone } from '../shared/story/mission';
 import { ABILITY_INFO, E_ABILITIES, GEAR, GEAR_IDS, PRIMARY_IDS, Q_ABILITIES, WEAPONS, WEAPON_IDS, canFuse, type Loadout, type WeaponId } from '../shared/loadout';
-import { ARMORS, RETICLES, SKINS } from '../shared/cosmetics';
+import { ARMORS, DEFAULT_LOOK, encodeLook, LOOK_KEYS, LOOK_OPTIONS, lookFromSeed, RETICLES, SKINS, type Look } from '../shared/cosmetics';
+import { LookPreview } from './ui/lookPreview';
 import { MODES, MODE_IDS, type ModeId } from '../shared/modes';
 
 interface Settings { name: string; sensitivity: number; invertY: boolean; quality: Quality; fov: number; volume: number }
@@ -87,7 +88,7 @@ class App {
   private resultShown = false;
 
   constructor() {
-    this.view = new SceneView(this.canvas, MAPS.nexus09, this.settings.quality);
+    this.view = new SceneView(this.canvas, MAPS.ashfall, this.settings.quality);
     this.view.fov = this.settings.fov;
     this.input = new InputManager(this.canvas);
     this.input.settings.sensitivity = this.settings.sensitivity;
@@ -111,7 +112,10 @@ class App {
   }
 
   // ------------------------------------------------------------------ screens
+  /** Cleanup for the current screen (e.g. the appearance preview's renderer). */
+  private screenCleanup: (() => void) | null = null;
   private show(html: string, cls = 'screen'): HTMLElement {
+    this.screenCleanup?.(); this.screenCleanup = null;
     this.screen?.remove();
     const el = document.createElement('div');
     el.className = cls;
@@ -122,7 +126,7 @@ class App {
     first?.focus({ preventScroll: true });
     return el;
   }
-  private closeScreen() { this.screen?.remove(); this.screen = null; }
+  private closeScreen() { this.screenCleanup?.(); this.screenCleanup = null; this.screen?.remove(); this.screen = null; }
   private on(sel: string, fn: (e: Event) => void) {
     this.screen?.querySelectorAll(sel).forEach((b) => b.addEventListener('click', (e) => { this.sfx.unlock(); this.sfx.ui(); fn(e); }));
   }
@@ -152,7 +156,7 @@ class App {
           <button class="btn tile" data-a="private"><span>Private Match</span><small>Lobby code</small></button>
         </div>
         <div class="trio"><button class="btn" data-a="loadout">Loadout</button><button class="btn" data-a="shop">Shop</button><button class="btn" data-a="pass">Rift Pass</button></div>
-        <div class="duo"><button class="btn ghost" data-a="settings">Settings</button><button class="btn ghost" data-a="controls">Controls</button></div>
+        <div class="trio"><button class="btn" data-a="look">Appearance</button><button class="btn ghost" data-a="settings">Settings</button><button class="btn ghost" data-a="controls">Controls</button></div>
         <div class="err">${esc(err)}</div>
       </div></div>`);
     this.bindAccountCard();
@@ -166,6 +170,7 @@ class App {
     this.on('[data-a=controls]', () => this.controlsMenu(() => this.mainMenu()));
     this.on('[data-a=loadout]', () => this.loadoutScreen('menu'));
     this.on('[data-a=shop]', () => this.shopScreen('skin'));
+    this.on('[data-a=look]', () => this.appearanceScreen());
     this.on('[data-a=pass]', () => this.passScreen());
   }
 
@@ -594,6 +599,38 @@ class App {
       pr.equipCosmetic(k, id); this.sfx.ui(); this.shopScreen(tab);
     }));
     this.on('[data-a=back]', () => this.mainMenu());
+  }
+
+  /** Operator appearance: every option is free. Saved to the profile (and the account, when signed in). */
+  appearanceScreen() {
+    const pr = this.progress;
+    const look = { ...pr.look };
+    let team = 0;
+    const NAMES: Record<keyof Look, string> = { build: 'Build', skinTone: 'Skin Tone', hair: 'Hair', hairColor: 'Hair Colour', top: 'Top', topColor: 'Top Colour', pants: 'Trousers', headgear: 'Headgear', face: 'Face' };
+    const swatch = (k: keyof Look) => { const c = LOOK_OPTIONS[k][look[k]].color; return c === undefined ? '' : `<i class="swatch" style="background:#${c.toString(16).padStart(6, '0')}"></i>`; };
+    const rows = LOOK_KEYS.map((k) => `<div class="lrow"><label>${NAMES[k]}</label><button class="btn arrow" data-k="${k}" data-d="-1" aria-label="Previous ${NAMES[k]}">&lsaquo;</button><b id="lv-${k}">${swatch(k)}${esc(LOOK_OPTIONS[k][look[k]].name)}</b><button class="btn arrow" data-k="${k}" data-d="1" aria-label="Next ${NAMES[k]}">&rsaquo;</button></div>`).join('');
+    const el = this.show(`<div class="loadout panel"><div class="head"><h2>Appearance <span class="sub">FREE · EVERYONE SEES IT ONLINE</span></h2></div>
+      <div class="look"><div class="look-view"><canvas id="lookcv"></canvas><div class="row">${this.seg('lteam', [0, 1], 0, ['VANGUARD', 'SPECTRE'])}</div></div>
+      <div class="look-opts">${rows}</div></div>
+      <div class="note">Your team is always shown by the glowing armband and patch, whatever you wear. Armour sets from the Shop recolour vests, plates, helmets and knee pads.</div>
+      <div class="trio"><button class="btn ghost" data-a="rand">Randomise</button><button class="btn ghost" data-a="reset">Reset</button><button class="btn primary" data-a="done">Done</button></div></div>`);
+    const preview = new LookPreview(el.querySelector('#lookcv') as HTMLCanvasElement);
+    this.screenCleanup = () => preview.dispose();
+    const refresh = () => {
+      for (const k of LOOK_KEYS) (el.querySelector(`#lv-${k}`) as HTMLElement).innerHTML = `${swatch(k)}${esc(LOOK_OPTIONS[k][look[k]].name)}`;
+      preview.set(team, pr.p.equip.armor, encodeLook(look), pr.p.equip.skin);
+      pr.setLook(look);
+    };
+    refresh();
+    el.querySelectorAll<HTMLElement>('[data-k]').forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.k as keyof Look, n = LOOK_OPTIONS[k].length;
+      look[k] = (look[k] + Number(b.dataset.d) + n) % n;
+      this.sfx.ui(); refresh();
+    }));
+    this.bindSeg('lteam', (v) => { team = Number(v); refresh(); });
+    this.on('[data-a=rand]', () => { Object.assign(look, lookFromSeed(Math.floor(Math.random() * 1e9))); refresh(); });
+    this.on('[data-a=reset]', () => { Object.assign(look, DEFAULT_LOOK); refresh(); });
+    this.on('[data-a=done]', () => this.mainMenu());
   }
 
   passScreen() {

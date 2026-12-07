@@ -124,10 +124,10 @@ export class Game {
     if (this.mode.phase === 'loadout' || this.mode.phase === 'warmup') this.equip(p);
   }
 
-  /** Visual-only cosmetics (weapon skin, armour). */
+  /** Visual-only cosmetics (weapon skin, armour, appearance). */
   setCosmetic(id: number, code: number) {
     const p = this.get(id);
-    if (p) p.cosmetic = encodeCosmetic(decodeCosmetic(code).skin, decodeCosmetic(code).armor);
+    if (p) { const c = decodeCosmetic(code); p.cosmetic = encodeCosmetic(c.skin, c.armor, c.look); }
   }
 
   /** Mark a player ready during the loadout phase. */

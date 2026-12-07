@@ -18,7 +18,9 @@ import { glowTexture } from './textures';
 
 export type Quality = 'low' | 'medium' | 'high';
 
-interface Avatar { rig: CharacterRig; last: Vec3; speed: number; armor: number; cloak: string }
+/** `armor` holds the build key (team, armour and look): the rig is rebuilt when it changes. */
+interface Avatar { rig: CharacterRig; last: Vec3; speed: number; armor: string; cloak: string }
+const avatarKey = (p: { team: number; cosmetic: number }) => { const c = decodeCosmetic(p.cosmetic); return `${p.team}:${c.armor}:${c.look}`; };
 
 const CLOAK = {
   ally: new THREE.MeshBasicMaterial({ color: 0x9fc8ff, transparent: true, opacity: 0.28, depthWrite: false }),
@@ -140,8 +142,8 @@ export class SceneView {
   private avatar(p: ViewPlayer): Avatar {
     let a = this.avatars.get(p.id);
     if (!a) {
-      const armor = decodeCosmetic(p.cosmetic).armor;
-      a = { rig: buildOperator(p.team, armor), last: v3(p.pos.x, p.pos.y, p.pos.z), speed: 0, armor, cloak: 'none' };
+      const c = decodeCosmetic(p.cosmetic);
+      a = { rig: buildOperator(p.team, c.armor, c.look), last: v3(p.pos.x, p.pos.y, p.pos.z), speed: 0, armor: avatarKey(p), cloak: 'none' };
       this.scene.add(a.rig.root);
       this.avatars.set(p.id, a);
     }
@@ -192,12 +194,12 @@ export class SceneView {
   private ensureViewModel(me: ViewPlayer) {
     const weapon = weaponIn(me.loadout, me.slot);
     const c = decodeCosmetic(me.cosmetic);
-    const key = `${me.team}:${weapon}:${c.skin}:${c.armor}:${this.reticle}`;
+    const key = `${me.team}:${weapon}:${c.skin}:${c.armor}:${c.look}:${this.reticle}`;
     if (this.vm && this.vmKey === key) return;
     if (this.vm) this.viewCam.remove(this.vm.root);
     // keep built viewmodels: swapping weapons must not rebuild (and leak) a gun every time
     let vm = this.vmCache.get(key);
-    if (!vm) { vm = buildViewModel({ team: me.team, weapon, skin: c.skin, armor: c.armor, reticle: this.reticle }, this.glow, this.quality === 'high'); this.vmCache.set(key, vm); }
+    if (!vm) { vm = buildViewModel({ team: me.team, weapon, skin: c.skin, armor: c.armor, reticle: this.reticle, look: c.look }, this.glow, this.quality === 'high'); this.vmCache.set(key, vm); }
     this.vm = vm;
     this.vmKey = key;
     this.viewCam.add(this.vm.root);
@@ -246,8 +248,7 @@ export class SceneView {
     const myTeam = me ? me.team : -1;
     for (const p of st.players.values()) {
       let av = this.avatar(p);
-      const armor = decodeCosmetic(p.cosmetic).armor;
-      if (armor !== av.armor) { this.scene.remove(av.rig.root); this.avatars.delete(p.id); av = this.avatar(p); }
+      if (avatarKey(p) !== av.armor) { this.scene.remove(av.rig.root); this.avatars.delete(p.id); av = this.avatar(p); }
       setRigWeapon(av.rig, weaponIn(p.loadout, p.slot), decodeCosmetic(p.cosmetic).skin);
       d.renderPos(p.id, tmp);
       const moved = Math.hypot(tmp.x - av.last.x, tmp.z - av.last.z);

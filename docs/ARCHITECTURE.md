@@ -101,5 +101,10 @@ loadout is limited to story unlocks plus the mission's fixed kit, while multipla
   (knife included) carries a muzzle light. Adding or removing a light recompiles every lit material.
 * Weapon models are built once per weapon/skin/team and cloned (rigs) or cached (first-person viewmodels).
 * The HUD only writes to the DOM when its markup changed; name tags move with `transform`.
+* Outdoor maps (theme `sky: 'outdoor'`) are drawn by `render/outdoor.ts`: each collision box is rendered as the
+  object its `style` names (car, bus, tree...), merged per prop kind and material; sky dome, sun and skyline around
+  it; per-map sun / sky light / exposure in `view.applyTheme`. `render/modelSlots.ts` swaps a prop kind for a .glb
+  listed in `public/models/manifest.json`. Operators' looks travel in the cosmetic code (`shared/cosmetics.ts`:
+  skin + armour + (look + 1) × 256).
 * Adaptive resolution: below ~50 fps the render pixel ratio steps down (to 0.6 at most), and back up above ~58 fps.
 * Online, the interpolation clock for other players is smoothed so jittery packet arrival does not make them stutter.

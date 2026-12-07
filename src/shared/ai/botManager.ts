@@ -1,4 +1,4 @@
-import { encodeCosmetic } from '../cosmetics';
+import { encodeCosmetic, encodeLook, lookFromSeed } from '../cosmetics';
 import { TICK_DT } from '../config';
 import { Rng } from '../rng';
 import type { Game } from '../sim/game';
@@ -38,7 +38,7 @@ export class BotManager {
       // bot slots choose a loadout once (a bot substituting for a human keeps the human's loadout)
       if (p.isBotSlot && !this.equipped.has(p.id)) { this.equipped.add(p.id); this.game.setLoadout(p.id, { ...botLoadout(p.personality, this.rng), ...this.loadoutOverrides.get(p.id) });
         // visual variety only; derived from the id so it never disturbs the AI's random stream
-        this.game.setCosmetic(p.id, encodeCosmetic((p.id * 5) % 7, (p.id * 3) % 7));
+        this.game.setCosmetic(p.id, encodeCosmetic((p.id * 5) % 7, (p.id * 3) % 7, encodeLook(lookFromSeed(p.id * 7 + p.name.length))));
       }
       if (p.controller === 'bot' && !this.brains.has(p.id)) {
         // golden-ratio phase spreads perception / decision work across ticks

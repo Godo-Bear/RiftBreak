@@ -1,4 +1,4 @@
-import { ARMORS, encodeCosmetic, RETICLES, SKINS } from '../shared/cosmetics';
+import { ARMORS, decodeLook, DEFAULT_LOOK, encodeCosmetic, encodeLook, RETICLES, SKINS, type Look } from '../shared/cosmetics';
 import { DEFAULT_LOADOUT, PRIMARY_IDS, sanitizeLoadout, type Loadout, type WeaponId } from '../shared/loadout';
 import { MISSIONS, STORY_DIFFICULTY, STORY_START, type MissionDef, type StoryDifficulty, type UnlockId } from '../shared/story/campaign';
 
@@ -24,6 +24,8 @@ export interface Profile {
   /** Rift Pass tiers already granted. */
   claimed: number;
   equip: { skin: number; armor: number; reticle: number };
+  /** Operator appearance (encoded Look; every option is free). */
+  look: number;
   loadout: Loadout;
   matches: number; wins: number;
   /** Campaign: best stars per cleared mission id. */
@@ -57,7 +59,7 @@ const KEY = 'rb_profile';
 const fresh = (): Profile => ({
   v: 1, xp: 0, credits: 1000,
   skins: ['standard'], armors: ['standard'], reticles: ['dot'], claimed: 0,
-  equip: { skin: 0, armor: 0, reticle: 0 }, loadout: { ...DEFAULT_LOADOUT }, matches: 0, wins: 0,
+  equip: { skin: 0, armor: 0, reticle: 0 }, look: encodeLook(DEFAULT_LOOK), loadout: { ...DEFAULT_LOADOUT }, matches: 0, wins: 0,
   story: {}, storyLoadout: { ...DEFAULT_LOADOUT }, storyDiff: 'operative',
 });
 
@@ -123,7 +125,9 @@ export class Progress {
     if (i >= 0) { this.p.equip[kind] = i; this.save(); }
   }
 
-  get cosmeticCode() { return encodeCosmetic(this.p.equip.skin, this.p.equip.armor); }
+  get cosmeticCode() { return encodeCosmetic(this.p.equip.skin, this.p.equip.armor, this.p.look); }
+  get look(): Look { return decodeLook(this.p.look); }
+  setLook(l: Look) { this.p.look = encodeLook(l); this.save(); }
 
   /** Multiplayer / practice loadout: every weapon, power and gear is available. */
   get loadout(): Loadout { return sanitizeLoadout(this.p.loadout); }
@@ -220,6 +224,7 @@ export function normalizeProfile(input: unknown): Profile {
       .filter(([id, v]) => MISSIONS.some((m) => m.id === id) && typeof v === 'number').map(([id, v]) => [id, Math.max(0, Math.min(3, Math.floor(v)))]));
     p.storyLoadout = sanitizeLoadout({ ...f.storyLoadout, ...raw.storyLoadout });
     if (!(p.storyDiff in STORY_DIFFICULTY)) p.storyDiff = 'operative';
+    p.look = encodeLook(decodeLook(p.look));
     p.skins = [...new Set(['standard', ...(p.skins ?? []).filter((s) => SKINS.some((c) => c.id === s))])];
     p.armors = [...new Set(['standard', ...(p.armors ?? []).filter((s) => ARMORS.some((c) => c.id === s))])];
     p.reticles = [...new Set(['dot', ...(p.reticles ?? []).filter((s) => RETICLES.some((c) => c.id === s))])];

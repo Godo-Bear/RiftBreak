@@ -40,12 +40,64 @@ export const RETICLES: Reticle[] = [
   { id: 'violet', name: 'Violet Chevron', price: 0, shape: 'chevron', color: '#c58bff' },
 ];
 
-/** Visible cosmetics travel as one small integer: skin (4 bits) | armour (4 bits). */
-export function encodeCosmetic(skin: number, armor: number): number {
-  return (clampIdx(skin, SKINS.length) & 15) | ((clampIdx(armor, ARMORS.length) & 15) << 4);
+// ---------------------------------------------------------------- operator appearance (free, always available)
+/** How your operator looks. Every option is free; the team is always shown by the armband and shoulder patch. */
+export interface Look {
+  build: number; skinTone: number; hair: number; hairColor: number;
+  top: number; topColor: number; pants: number; headgear: number; face: number;
 }
-export function decodeCosmetic(code: unknown): { skin: number; armor: number } {
-  const c = typeof code === 'number' && Number.isInteger(code) && code >= 0 && code < 256 ? code : 0;
-  return { skin: clampIdx(c & 15, SKINS.length), armor: clampIdx(c >> 4, ARMORS.length) };
+export interface LookOption { name: string; color?: number }
+const C = (name: string, color: number): LookOption => ({ name, color });
+const N = (name: string): LookOption => ({ name });
+/** Index order is part of the network encoding: append only, and keep each list within its bit budget. */
+export const LOOK_OPTIONS: Record<keyof Look, LookOption[]> = {
+  build: [N('Broad'), N('Slim')],
+  skinTone: [C('Porcelain', 0xf1d3bf), C('Fair', 0xe5b897), C('Light', 0xd8a47f), C('Olive', 0xc08a5e), C('Tan', 0xa86f48), C('Brown', 0x8a5534), C('Deep', 0x6a3f26), C('Ebony', 0x4a2b1a)],
+  hair: [N('Shaved'), N('Buzz Cut'), N('Short'), N('Swept'), N('Ponytail'), N('Bun'), N('Curly'), N('Long')],
+  hairColor: [C('Black', 0x1a1612), C('Dark Brown', 0x3b2618), C('Brown', 0x6a4528), C('Auburn', 0x8a3a1e), C('Blonde', 0xc8a464), C('Platinum', 0xe0dccc), C('Grey', 0x8a8884), C('Dyed Blue', 0x2f5ad8)],
+  top: [N('Field Jacket'), N('Hoodie'), N('T-Shirt + Vest'), N('Puffer Coat'), N('Tracksuit'), N('Plate Carrier'), N('Flannel Shirt'), N('Long Coat')],
+  topColor: [C('Black', 0x1e2023), C('Charcoal', 0x3a3d42), C('Olive', 0x4b5536), C('Navy', 0x1f2c48), C('Tan', 0x9a8460), C('Maroon', 0x5e1f24), C('Grey', 0x7a7e84), C('Woodland', 0x3d4a2e)],
+  pants: [C('Denim', 0x34486a), C('Black', 0x1c1d20), C('Khaki', 0x8a7a58), C('Olive', 0x4a5034), C('Grey', 0x5a5d62), C('Brown', 0x4e3a2a), C('Navy', 0x222c40), C('Sand', 0xb0a07c)],
+  headgear: [N('None'), N('Beanie'), N('Cap'), N('Backwards Cap'), N('Helmet'), N('Headphones'), N('Bandana'), N('Hood')],
+  face: [N('None'), N('Sunglasses'), N('Face Mask'), N('Goggles')],
+};
+export const LOOK_KEYS = Object.keys(LOOK_OPTIONS) as (keyof Look)[];
+/** Bits per field (24 in total). */
+const LOOK_BITS: Record<keyof Look, number> = { build: 1, skinTone: 3, hair: 3, hairColor: 3, top: 3, topColor: 3, pants: 3, headgear: 3, face: 2 };
+export const DEFAULT_LOOK: Look = { build: 0, skinTone: 2, hair: 2, hairColor: 1, top: 0, topColor: 2, pants: 0, headgear: 0, face: 0 };
+
+export function encodeLook(l: Partial<Look>): number {
+  let code = 0, mul = 1;
+  for (const k of LOOK_KEYS) { code += clampIdx(l[k] ?? DEFAULT_LOOK[k], LOOK_OPTIONS[k].length) * mul; mul *= 2 ** LOOK_BITS[k]; }
+  return code;
+}
+export function decodeLook(code: unknown): Look {
+  let c = typeof code === 'number' && Number.isInteger(code) && code >= 0 && code < 2 ** 24 ? code : encodeLook(DEFAULT_LOOK);
+  const l = {} as Look;
+  for (const k of LOOK_KEYS) { const span = 2 ** LOOK_BITS[k]; l[k] = clampIdx(c % span, LOOK_OPTIONS[k].length); c = Math.floor(c / span); }
+  return l;
+}
+/** A varied look from a seed (bots, new players). */
+export function lookFromSeed(seed: number): Look {
+  let s = (seed * 2654435761) >>> 0;
+  const next = (n: number) => { s = (s * 1664525 + 1013904223) >>> 0; return Math.floor((s / 4294967296) * n); };
+  const l = {} as Look;
+  for (const k of LOOK_KEYS) l[k] = next(LOOK_OPTIONS[k].length);
+  if (next(3) === 0) l.face = 0; // most people show their face
+  return l;
+}
+
+/**
+ * Visible cosmetics travel as one integer: skin (4 bits) + armour (4 bits) + (look + 1) * 256 above them.
+ * Codes below 256 (older clients) mean the default look. Arithmetic, not bit operators: codes exceed 2^31.
+ */
+export function encodeCosmetic(skin: number, armor: number, look = encodeLook(DEFAULT_LOOK)): number {
+  const lk = Number.isInteger(look) && look >= 0 && look < 2 ** 24 ? look : encodeLook(DEFAULT_LOOK);
+  return (clampIdx(skin, SKINS.length) & 15) + ((clampIdx(armor, ARMORS.length) & 15) << 4) + (lk + 1) * 256;
+}
+export function decodeCosmetic(code: unknown): { skin: number; armor: number; look: number } {
+  const c = typeof code === 'number' && Number.isInteger(code) && code >= 0 && code < 2 ** 32 + 256 ? code : 0;
+  const low = c % 256, look = Math.floor(c / 256) - 1;
+  return { skin: clampIdx(low & 15, SKINS.length), armor: clampIdx(low >> 4, ARMORS.length), look: encodeLook(decodeLook(look < 0 ? encodeLook(DEFAULT_LOOK) : look)) };
 }
 const clampIdx = (i: number, n: number) => (Number.isInteger(i) && i >= 0 && i < n ? i : 0);

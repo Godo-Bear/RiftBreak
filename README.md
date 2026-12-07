@@ -3,10 +3,17 @@
 Original futuristic competitive sci-fi FPS (1v1–5v5). Bots fill empty slots with four personalities
 and four difficulties and follow the same rules as players.
 
-* **Maps:** NEXUS-09 (rift reactor, central plasma pit) · CRYO-7 (frozen vault split by a coolant trench, mezzanine
-  overwatch) · HELIX ARRAY (floating orbital decks, no walls — falling off is fatal) · FOUNDRY (compact smelting works
-  around a molten channel, best for 1v1–3v3). Pick a map (or Random) in Practice and private lobbies; Quick Match
-  rotates through the maps that suit the team size. Some campaign missions are fought on the new maps.
+* **Real-world maps (default rotation):** ASHFALL JUNCTION (abandoned downtown crossroads: wrecked bus, ruined
+  brick buildings with upper floors, back alleys) · GROVE PARK (playground fort with slides, skate bowl, basketball
+  court, swings) · KINGSWAY (shopping street at dusk under a highway overpass, enterable shops). Quick Match and
+  Random pick from these.
+* **Facility maps (pick by name):** NEXUS-09 (rift reactor, central plasma pit) · CRYO-7 (frozen vault split by a
+  coolant trench) · HELIX ARRAY (floating orbital decks, falling off is fatal) · FOUNDRY (compact smelting works around
+  a molten channel, best for 1v1–3v3). The story campaign is fought in the facilities.
+* **Appearance:** choose your operator's build, skin tone, hair and hair colour, top and colour, trousers, headgear
+  and face gear (all free; Main Menu → Appearance). Everyone sees it online; bots get random looks. The team is
+  always shown by a glowing armband and patch. Characters are built from primitive shapes, not authored models.
+* **Drop-in 3D models:** props on the real-world maps can be replaced with `.glb` files — see `docs/MODELS.md`.
 * **Modes:** Team Clash · Arsenal Run (every kill swaps your gun down a ladder; a knife kill at the end wins) ·
   Low-G Clash (35% gravity) · Overcharge (ability cooldowns ×0.35). All modes work online and offline with bots.
 * **Loadout phase:** every match opens with a 30 s loadout screen (skipped as soon as every human is ready).
@@ -92,4 +99,5 @@ Touch controls (including SWAP) appear automatically on touch devices (graphics 
 Look sensitivity is divided by the sight's magnification while aiming.
 
 ## Docs
-`docs/ARCHITECTURE.md`, `docs/ASSETS.md` (asset inventory and placeholders), `docs/TESTING.md`.
+`docs/ARCHITECTURE.md`, `docs/ASSETS.md` (asset inventory and placeholders), `docs/MODELS.md` (adding 3D models,
+recommended Sketchfab downloads), `docs/TESTING.md`.
