@@ -163,6 +163,7 @@ class App {
           <div class="who">${u ? `<b class="callname">${esc(u.username)}</b>` : `<input type="text" id="name" maxlength="16" value="${esc(this.settings.name)}" aria-label="Callsign">`}
             <div class="lvl"><span>TIER ${pr.tier}/${PASS_TIERS}</span><i><em style="width:${Math.round(pr.tierProgress * 100)}%"></em></i></div></div>
           <div class="credits">${pr.p.credits} CR</div>
+          <button class="btn acctbtn ${u ? '' : 'guest'}" id="acctbtn" data-a="acctmenu">${this.acctBtnLabel()}</button>
           <button class="btn icon" data-a="settings" aria-label="Settings" title="Settings">&#9881;</button>
         </div>
       </header>
@@ -202,6 +203,7 @@ class App {
     this.on('[data-a=shop]', () => this.shopScreen('skin'));
     this.on('[data-a=look]', () => this.appearanceScreen());
     this.on('[data-a=pass]', () => this.passScreen());
+    this.on('[data-a=acctmenu]', () => this.accountMenu());
   }
 
   // ------------------------------------------------------------------ story campaign
@@ -301,7 +303,20 @@ class App {
     this.on('#acct [data-a=signup]', () => this.accountScreen('register'));
     this.on('#acct [data-a=signout]', async () => { await this.account.logout(); this.mainMenu(); });
   }
+  private acctBtnLabel() { const u = this.account.user; return u ? `<span>Account</span>` : `<span>Sign In</span>`; }
+  /** Account screen opened from the top bar: sign in / create account, or (signed in) status and sign out. */
+  accountMenu() {
+    const u = this.account.user;
+    if (!u) { this.accountScreen('login'); return; }
+    this.show(`<div class="menu single"><div class="panel"><h2>Account <span class="sub">RIFTBREAK ID</span></h2>
+      <div class="acct" id="acct">${this.accountCard()}</div>
+      <button class="btn ghost" data-a="back">Back</button></div></div>`);
+    this.bindAccountCard();
+    this.on('[data-a=back]', () => this.mainMenu());
+  }
   private refreshAccountCard() {
+    const b = this.screen?.querySelector('#acctbtn');
+    if (b) { b.innerHTML = this.acctBtnLabel(); b.classList.toggle('guest', !this.account.user); }
     const el = this.screen?.querySelector('#acct');
     if (el) { el.innerHTML = this.accountCard(); this.bindAccountCard(); }
   }
