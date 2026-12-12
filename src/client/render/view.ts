@@ -13,6 +13,7 @@ import { v3, type Vec3 } from '../../shared/math';
 import type { MatchDriver, ViewPlayer } from '../state';
 import { Effects } from './effects';
 import { buildMap, type MapVisual } from './mapBuilder';
+import { weaponModelVersion } from './weaponSlots';
 import { animateOperator, buildOperator, buildViewModel, setRigWeapon, type CharacterRig, type ViewModel } from './models';
 import { glowTexture } from './textures';
 
@@ -204,7 +205,7 @@ export class SceneView {
   private ensureViewModel(me: ViewPlayer) {
     const weapon = weaponIn(me.loadout, me.slot);
     const c = decodeCosmetic(me.cosmetic);
-    const key = `${me.team}:${weapon}:${c.skin}:${c.armor}:${c.look}:${this.reticle}`;
+    const key = `${me.team}:${weapon}:${c.skin}:${c.armor}:${c.look}:${this.reticle}:${weaponModelVersion()}`;
     if (this.vm && this.vmKey === key) return;
     if (this.vm) this.viewCam.remove(this.vm.root);
     // keep built viewmodels: swapping weapons must not rebuild (and leak) a gun every time

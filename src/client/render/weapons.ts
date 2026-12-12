@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { WeaponId } from '../../shared/loadout';
 import { RETICLES, SKINS, type Reticle, type WeaponSkin } from '../../shared/cosmetics';
+import { authoredWeapon, fitAuthoredWeapon } from './weaponSlots';
 
 /**
  * Procedural weapon models for every gun and the knife (built from primitives for RIFTBREAK; no
@@ -58,6 +59,17 @@ export function reticleTexture(r: Reticle): THREE.Texture {
   t.colorSpace = THREE.SRGBColorSpace;
   reticleTex.set(r.id, t);
   return t;
+}
+
+/** Objects added to `g` by `f` (used to remember which parts make up the optic). */
+const sightParts = new WeakMap<THREE.Group, Set<THREE.Object3D>>();
+function asSight<T>(g: THREE.Group, f: () => T): T {
+  const n0 = g.children.length;
+  const r = f();
+  let set = sightParts.get(g);
+  if (!set) sightParts.set(g, (set = new Set()));
+  for (const c of g.children.slice(n0)) set.add(c);
+  return r;
 }
 
 function holoSight(g: THREE.Group, M: Mats, y0: number, z: number, reticle: Reticle, scale = 1): number {
@@ -143,7 +155,7 @@ export function buildWeapon(id: WeaponId, o: WeaponOpts): WeaponModel {
       mag = magBox(0.045, 0.15, 0.075, -0.11, -0.08);
       g.add(mk(rbox(0.05, 0.07, 0.22, 0.012), M.poly, 0, -0.01, 0.3));
       g.add(mk(rbox(0.055, 0.1, 0.05, 0.012), M.body, 0, -0.025, 0.42));
-      sight = { y: holoSight(g, M, 0.083, 0.02, reticle), z: 0.02, eye: 0.34 };
+      sight = { y: asSight(g, () => holoSight(g, M, 0.083, 0.02, reticle)), z: 0.02, eye: 0.34 };
       muzzle = muzzleAt(g, 0.005, -0.7);
       break;
     }
@@ -159,7 +171,7 @@ export function buildWeapon(id: WeaponId, o: WeaponOpts): WeaponModel {
       // skeleton stock: two rails and a butt pad
       for (const y of [0.02, -0.03]) g.add(mk(rbox(0.012, 0.012, 0.2, 0.004), M.accent, 0, y, 0.24));
       g.add(mk(rbox(0.04, 0.08, 0.025, 0.008), M.poly, 0, -0.005, 0.34));
-      sight = { y: holoSight(g, M, 0.073, 0.03, reticle, 0.9), z: 0.03, eye: 0.33 };
+      sight = { y: asSight(g, () => holoSight(g, M, 0.073, 0.03, reticle, 0.9)), z: 0.03, eye: 0.33 };
       hands = [new THREE.Vector3(0.03, -0.09, 0.18), new THREE.Vector3(-0.02, -0.08, -0.2)];
       muzzle = muzzleAt(g, 0.0, -0.43);
       break;
@@ -176,7 +188,7 @@ export function buildWeapon(id: WeaponId, o: WeaponOpts): WeaponModel {
       g.add(mk(rbox(0.05, 0.09, 0.26, 0.012), M.poly, 0, -0.02, 0.36));
       g.add(mk(rbox(0.04, 0.035, 0.16, 0.01), M.poly, 0, 0.045, 0.34)); // cheek rest
       g.add(mk(rbox(0.055, 0.12, 0.04, 0.012), M.body, 0, -0.03, 0.5));
-      sight = { y: scopeSight(g, M, 0.077, 0.02, seg), z: 0.09, eye: 0.14 };
+      sight = { y: asSight(g, () => scopeSight(g, M, 0.077, 0.02, seg)), z: 0.09, eye: 0.14 };
       hands = [new THREE.Vector3(0.03, -0.09, 0.22), new THREE.Vector3(-0.02, -0.09, -0.32)];
       muzzle = muzzleAt(g, 0.0, -0.99);
       break;
@@ -193,7 +205,7 @@ export function buildWeapon(id: WeaponId, o: WeaponOpts): WeaponModel {
       grip(0.1);
       g.add(mk(rbox(0.06, 0.09, 0.24, 0.014), M.poly, 0, -0.02, 0.3));
       g.add(mk(rbox(0.065, 0.12, 0.04, 0.012), M.body, 0, -0.03, 0.42));
-      sight = { y: holoSight(g, M, 0.078, 0.04, reticle), z: 0.04, eye: 0.34 };
+      sight = { y: asSight(g, () => holoSight(g, M, 0.078, 0.04, reticle)), z: 0.04, eye: 0.34 };
       hands = [new THREE.Vector3(0.03, -0.09, 0.2), new THREE.Vector3(-0.02, -0.11, -0.3)];
       muzzle = muzzleAt(g, 0.022, -0.7);
       break;
@@ -209,7 +221,7 @@ export function buildWeapon(id: WeaponId, o: WeaponOpts): WeaponModel {
       mag = magBox(0.045, 0.14, 0.075, -0.11, -0.08);
       g.add(mk(rbox(0.05, 0.075, 0.24, 0.012), M.poly, 0, -0.012, 0.31));
       g.add(mk(rbox(0.055, 0.11, 0.05, 0.012), M.body, 0, -0.03, 0.44));
-      sight = { y: holoSight(g, M, 0.084, 0.02, reticle, 1.05), z: 0.02, eye: 0.34 };
+      sight = { y: asSight(g, () => holoSight(g, M, 0.084, 0.02, reticle, 1.05)), z: 0.02, eye: 0.34 };
       muzzle = muzzleAt(g, 0.0, -0.7);
       break;
     }
@@ -230,7 +242,7 @@ export function buildWeapon(id: WeaponId, o: WeaponOpts): WeaponModel {
       g.add(drum); mag = drum;
       g.add(mk(rbox(0.06, 0.1, 0.24, 0.014), M.poly, 0, -0.02, 0.33));
       g.add(mk(rbox(0.065, 0.13, 0.045, 0.012), M.body, 0, -0.035, 0.46));
-      sight = { y: holoSight(g, M, 0.09, 0.06, reticle), z: 0.06, eye: 0.34 };
+      sight = { y: asSight(g, () => holoSight(g, M, 0.09, 0.06, reticle)), z: 0.06, eye: 0.34 };
       hands = [new THREE.Vector3(0.03, -0.1, 0.22), new THREE.Vector3(-0.02, -0.07, -0.3)];
       muzzle = muzzleAt(g, 0.005, -0.76);
       break;
@@ -242,7 +254,7 @@ export function buildWeapon(id: WeaponId, o: WeaponOpts): WeaponModel {
       g.add(mk(cyl(0.008, 0.03, seg), M.accent, 0, 0.03, -0.15));
       const gr = mk(rbox(0.036, 0.12, 0.05, 0.008), M.poly, 0, -0.07, 0.04); gr.rotation.x = 0.25; g.add(gr);
       const pm = mk(rbox(0.03, 0.03, 0.04, 0.004), M.accent, 0, -0.13, 0.055); pm.rotation.x = 0.25; g.add(pm); mag = pm;
-      sight = { y: ironSights(g, M, 0.0525, 0.045, -0.13), z: 0.045, eye: 0.3 };
+      sight = { y: asSight(g, () => ironSights(g, M, 0.0525, 0.045, -0.13)), z: 0.045, eye: 0.3 };
       hands = [new THREE.Vector3(0.0, -0.08, 0.06), new THREE.Vector3(-0.03, -0.09, 0.07)];
       muzzle = muzzleAt(g, 0.03, -0.17);
       break;
@@ -259,6 +271,12 @@ export function buildWeapon(id: WeaponId, o: WeaponOpts): WeaponModel {
       muzzle = muzzleAt(g, 0, -0.18);
       break;
     }
+  }
+  const auth = authoredWeapon(id);
+  if (auth) {
+    const r = fitAuthoredWeapon(g, auth.scene, auth.slot, sightParts.get(g) ?? new Set(), muzzle!);
+    if (r.sightY !== undefined) sight = { ...sight, y: r.sightY };
+    mag = null; // the authored model has no separate magazine to animate
   }
   return { group: g, mag, magRest: mag ? mag.position.clone() : new THREE.Vector3(), muzzle: muzzle!, sight, hands };
 }

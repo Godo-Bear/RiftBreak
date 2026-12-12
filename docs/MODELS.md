@@ -1,7 +1,7 @@
 # Adding 3D models (Sketchfab or elsewhere)
 
-Everything you see in RIFTBREAK is built in code from primitive shapes. On the real-world maps (ASHFALL JUNCTION,
-GROVE PARK, KINGSWAY) you can swap any prop kind for an authored model without touching code.
+Everything you see in RIFTBREAK is built in code from primitive shapes. You can swap the **weapons** (everywhere) and
+the **props** on the real-world maps (ASHFALL JUNCTION, GROVE PARK, KINGSWAY) for authored models without touching code.
 
 ## How it works
 1. Download the model in **glTF binary (.glb)** format. On Sketchfab, *Download 3D Model* → *glTF* gives a zip with a
@@ -44,6 +44,53 @@ Buildings, walls, floors, stairs, slides and the overpass are map geometry, not 
   (`animateOperator` in `src/client/render/models.ts`) or Mixamo animations played through `THREE.AnimationMixer`, and
   the appearance options would have to be rebuilt as model variants. That is a code change, not a drop-in.
 
+## Weapons
+List a model per weapon under `"weapons"` in the same `public/models/manifest.json`:
+
+```json
+{
+  "slots": {},
+  "weapons": {
+    "vk7":   { "file": "assault-rifle.glb" },
+    "rk9":   { "file": "smg.glb" },
+    "ls3":   { "file": "sniper.glb" },
+    "bv12":  { "file": "shotgun.glb", "rotY": 3.14159 },
+    "bx3":   { "file": "burst-rifle.glb" },
+    "hx2":   { "file": "lmg.glb" },
+    "p4":    { "file": "pistol.glb" },
+    "knife": { "file": "knife.glb" }
+  }
+}
+```
+
+| Id | Weapon | Id | Weapon |
+|---|---|---|---|
+| `vk7` | VK-7 assault rifle | `bx3` | BX-3 burst rifle |
+| `rk9` | RK-9 SMG | `hx2` | HX-2 light machine gun |
+| `ls3` | LS-3 marksman rifle (scope) | `p4` | P4 pistol |
+| `bv12` | BV-12 pump shotgun | `knife` | Combat knife |
+
+One file replaces that weapon **in first person, in other players' hands and on the menu character**. The game turns the
+model so its long side points forwards, scales it to the length of the built-in gun, lines the front ends up and
+centres it on the built-in gun's height, so most models need no settings at all. Units do not matter (a model made in
+centimetres is scaled down the same way).
+
+Options per weapon (all optional):
+* `rotY` — radians. `3.14159` if the gun points **backwards** (barrel towards the camera).
+* `rotZ` / `rotX` — radians, if the model lies on its side or is tilted (`1.5708` = a quarter turn).
+* `scale` — multiplier after fitting, e.g. `1.1` for a slightly longer gun.
+* `offset` — `[x, y, z]` metres to nudge it after fitting: `+y` up, `-z` forwards (e.g. `[0, -0.02, 0]` to lower it 2 cm).
+* `keepSight` — the built-in optic (holo sight, scope or iron sights) stays on top of the model by default, so aiming
+  down sights still looks through a clear sight at the exact aim point. Set `false` to hide it and use the model's own
+  sight; then also set `sightY` (the height of the aim line, in metres) if the model's sight is higher or lower.
+* What does not change: damage, range, recoil, the muzzle position tracers come from (except by `offset`). Weapon
+  **skins** recolour only the built-in guns — an authored model keeps its own colours — and there is no magazine
+  animation on reload for authored models.
+
+Packs: one file usually holds every gun. Open it in Blender, keep one gun, *File → Export → glTF 2.0 (.glb)*, repeat
+per gun (several entries may also point at the same file). Keep each gun under ~5k triangles; it is drawn for every
+player.
+
 ## The full list for the whole game
 Everything the game draws, and which model would replace it. **Drop-in** means it works today through
 `manifest.json`; **needs code** means the game has to be changed to load it (ask and it can be added).
@@ -53,7 +100,7 @@ Everything the game draws, and which model would replace it. **Drop-in** means i
 | 1 | Rigged human character (player/bot body) | 1 base, ideally male + female | needs code | Humanoid skeleton (Mixamo-compatible). Biggest visual upgrade. |
 | 2 | Character animations | ~12 clips | needs code | From [Mixamo](https://www.mixamo.com) (free): idle, walk, run, strafe left/right, run backwards, crouch, jump, fall, death, rifle aim, rifle fire, reload. |
 | 3 | First-person arms | 1 rigged pair | needs code | Shown on screen all the time; keep under ~5k tris. |
-| 4 | Weapons (first and third person) | 8 | needs code | VK-7 assault rifle · RK-9 SMG · LS-3 marksman rifle with scope · BV-12 pump shotgun · BX-3 burst rifle · HX-2 light machine gun · P4 pistol · combat knife. One model each; the same mesh can be used in hand and on the character. |
+| 4 | Weapons (first and third person) | 8 | **drop-in** (see *Weapons* below) | VK-7 assault rifle · RK-9 SMG · LS-3 marksman rifle with scope · BV-12 pump shotgun · BX-3 burst rifle · HX-2 light machine gun · P4 pistol · combat knife. One model each; the same mesh can be used in hand and on the character. |
 | 5 | Power gadgets | 4 small props | needs code | VOLT bolt (glowing orb is fine as is), GRAVITY grenade, ARC MINE (a disc mine), MEND emitter. Low priority; the effects matter more than the mesh. |
 | 6 | Vehicles | 5–6 | drop-in | `car`, `carWreck`, `taxi`, `van`, `truck`, `bus`. |
 | 7 | Street furniture | ~12 | drop-in | `lamppost`, `bench`, `busstop`, `mailbox`, `dumpster`, `jersey` (concrete barrier), `crate`, `sandbag`, `firebarrel`, `planter`, `container`, `rubble`. |

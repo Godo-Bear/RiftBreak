@@ -23,16 +23,30 @@ const DEFAULT_HEIGHT: Record<string, number> = { tree: 6.5 };
 /** Served from the site root (vite publicDir). */
 const BASE = '/';
 
-let manifest: Promise<Record<string, SlotEntry> | null> | null = null;
-function loadManifest() {
+export interface ModelManifest { slots?: Record<string, SlotEntry>; weapons?: Record<string, unknown> }
+let manifest: Promise<ModelManifest | null> | null = null;
+/** The whole manifest (map prop `slots` and `weapons`), fetched once; null if there is none. */
+export function loadModelManifest() {
   if (!manifest) {
     manifest = fetch(`${BASE}models/manifest.json`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((j: { slots?: Record<string, SlotEntry> } | null) => (j && typeof j.slots === 'object' ? j.slots : null))
+      .then((j: ModelManifest | null) => (j && typeof j === 'object' ? j : null))
       .catch(() => null);
   }
   return manifest;
 }
+async function loadManifest() {
+  const j = await loadModelManifest();
+  return j && typeof j.slots === 'object' && j.slots ? j.slots : null;
+}
+
+/** A safe file name inside public/models/, or null. */
+export function modelFile(f: unknown): string | null {
+  if (typeof f !== 'string') return null;
+  const file = f.replace(/^\/+/, '');
+  return /^[\w./-]+\.(glb|gltf)$/i.test(file) && !file.includes('..') ? file : null;
+}
+export const MODEL_BASE = BASE;
 
 const cache = new Map<string, Promise<THREE.Object3D | null>>();
 
@@ -45,8 +59,8 @@ export async function applyModelSlots(placements: Map<string, SlotPlacement[]>, 
   const loader = new GLTFLoader();
   for (const kind of wanted) {
     const e = slots[kind];
-    const file = e.file.replace(/^\/+/, '');
-    if (!/^[\w./-]+\.(glb|gltf)$/i.test(file) || file.includes('..')) { console.warn(`model slot ${kind}: bad file name`); continue; }
+    const file = modelFile(e.file);
+    if (!file) { console.warn(`model slot ${kind}: bad file name`); continue; }
     if (!cache.has(file)) cache.set(file, loader.loadAsync(`${BASE}models/${file}`).then((g) => g.scene).catch((err) => { console.warn(`model slot ${kind}: ${file} failed to load`, err); return null; }));
     const src = await cache.get(file)!;
     if (!src || !root.parent) continue; // failed, or the map was switched while loading

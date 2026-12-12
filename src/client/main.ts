@@ -27,6 +27,7 @@ import { missionZone } from '../shared/story/mission';
 import { ABILITY_INFO, E_ABILITIES, GEAR, GEAR_IDS, PRIMARY_IDS, Q_ABILITIES, WEAPONS, WEAPON_IDS, canFuse, type Loadout, type WeaponId } from '../shared/loadout';
 import { ARMORS, DEFAULT_LOOK, encodeLook, LOOK_KEYS, LOOK_OPTIONS, lookFromSeed, RETICLES, SKINS, type Look } from '../shared/cosmetics';
 import { LookPreview } from './ui/lookPreview';
+import { preloadWeaponModels } from './render/weaponSlots';
 import { MODES, MODE_IDS, type ModeId } from '../shared/modes';
 
 interface Settings { name: string; sensitivity: number; invertY: boolean; quality: Quality; fov: number; volume: number }
@@ -93,6 +94,7 @@ class App {
   constructor() {
     this.view = new SceneView(this.canvas, MAPS[(['ashfall', 'grove', 'kingsway'] as const)[Math.floor(Math.random() * 3)]], this.settings.quality);
     this.view.fov = this.settings.fov;
+    void preloadWeaponModels();
     this.input = new InputManager(this.canvas);
     this.input.settings.sensitivity = this.settings.sensitivity;
     this.input.settings.invertY = this.settings.invertY;

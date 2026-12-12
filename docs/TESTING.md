@@ -17,6 +17,8 @@
   duplicate and invalid input, simultaneous sign-ups, wrong-password lockout, logout and token expiry, progress size
   limits, guest progress carried into a new account. The e2e smoke test also signs up, signs out, rejects a wrong
   password and signs back in through the real UI.
+* `tests/weaponSlots.test.ts` — weapon model manifest parsing (bad paths / unknown ids rejected) and fitting:
+  turned along the gun, scaled to its length, front ends lined up, optic kept, options applied, muzzle unchanged.
 * `tests/maps.test.ts` — for every map: symmetric spawns, every spawn/station/tactical point on the nav graph and
   reachable, every zone walkable, no nav node inside geometry, a 3v3 hard-bot match to a result with no shots through
   walls; lobby map choice reaches the match plan; story missions on other maps reference zones that exist there.

@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { ARMORS, decodeLook, DEFAULT_LOOK, encodeLook, LOOK_OPTIONS, type Look } from '../../shared/cosmetics';
 import type { WeaponId } from '../../shared/loadout';
 import { buildWeapon, type WeaponModel } from './weapons';
+import { weaponModelVersion } from './weaponSlots';
 
 /**
  * Procedurally modelled assets (created for RIFTBREAK, no external files):
@@ -224,7 +225,8 @@ export function buildOperator(team: number, armor = 0, lookCode?: number): Chara
 /** Third-person weapon models, built once per weapon / skin / team and shared (cloned) by every rig. */
 const rigWeapons = new Map<string, THREE.Group>();
 export function setRigWeapon(rig: CharacterRig, id: WeaponId, skin: number) {
-  const key = `${id}:${skin}`;
+  // the model version changes when an authored weapon model finishes loading
+  const key = `${id}:${skin}:${weaponModelVersion()}`;
   if (rig.weaponKey === key) return;
   rig.weaponKey = key;
   rig.rifle.clear();

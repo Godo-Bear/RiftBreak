@@ -19,6 +19,7 @@ export class LookPreview {
   private spin: boolean;
   private rest = -0.45;
   private weapon: string = 'vk7';
+  private skin = 0;
 
   /** `stage`: draw the floor disc. `spin`: turn slowly on its own. `yaw`: starting angle. */
   constructor(private canvas: HTMLCanvasElement, opts: { stage?: boolean; spin?: boolean; yaw?: number } = {}) {
@@ -46,7 +47,7 @@ export class LookPreview {
   }
 
   set(team: number, armor: number, look: number, skin: number, weapon = this.weapon) {
-    this.weapon = weapon;
+    this.weapon = weapon; this.skin = skin;
     if (this.rig) this.scene.remove(this.rig.root);
     this.rig = buildOperator(team, armor, look);
     setRigWeapon(this.rig, weapon as Parameters<typeof setRigWeapon>[1], skin);
@@ -66,6 +67,7 @@ export class LookPreview {
       else this.yaw += (this.rest - this.yaw) * Math.min(1, dt * 1.5); // drift back to the pose
     }
     if (this.rig) {
+      setRigWeapon(this.rig, this.weapon as Parameters<typeof setRigWeapon>[1], this.skin); // no-op unless a weapon model just loaded
       this.rig.root.rotation.y = this.yaw;
       animateOperator(this.rig, dt, 0, -0.15, false, true, true);
     }
