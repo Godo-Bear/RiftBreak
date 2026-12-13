@@ -243,6 +243,7 @@ class App {
   }
 
   briefingScreen(m: MissionDef) {
+    this.previewMap(m.map); // show where the mission is fought behind the briefing
     this.briefing = m;
     const pr = this.progress, l = pr.storyLoadoutFor(m), c = CHAPTERS[m.chapter - 1];
     const lines = m.briefing.map((t) => { const i = t.indexOf(':'); return i > 0 && i < 18 ? `<p><b>${esc(t.slice(0, i))}</b>${esc(t.slice(i))}</p>` : `<p>${esc(t)}</p>`; }).join('');
@@ -412,7 +413,7 @@ class App {
     this.show(`<div class="menu single"><div class="panel"><h2>Quick Match <span class="sub">ONLINE</span></h2>
       <div class="row"><label>Game mode</label>${this.modeSeg(this.queueMode)}</div><div class="note" id="mdesc">${MODES[this.queueMode].desc}</div>
       <div class="row"><label>Team size</label>${this.seg('size', [2, 3, 4, 5], size, ['2v2', '3v3', '4v4', '5v5'])}</div>
-      <div class="note">Real players are matched first. If not enough operators are online, empty slots are filled with bots so you never wait long. Maps rotate between NEXUS-09, CRYO-7, HELIX ARRAY and FOUNDRY (FOUNDRY for 3v3 and smaller).</div>
+      <div class="note">Real players are matched first. If not enough operators are online, empty slots are filled with bots so you never wait long. Maps rotate between ASHFALL JUNCTION (abandoned city), GROVE PARK (park and playground) and KINGSWAY (city high street).</div>
       <button class="btn primary" data-a="go">Find Match</button><button class="btn ghost" data-a="back">Back</button></div></div>`);
     this.bindSeg('size', (v) => { size = Number(v); });
     this.bindMode((m) => { this.queueMode = m; });

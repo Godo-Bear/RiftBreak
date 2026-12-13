@@ -91,11 +91,12 @@ describe('maps', () => {
     expect(MAP_IDS).toEqual(expect.arrayContaining(['nexus09', 'cryo7', 'helix', 'foundry'])); // still selectable by name
   });
 
-  it('missions on other maps reference zones that exist there', () => {
+  it('story missions are fought on the real-world maps, with hold zones that exist there', () => {
     for (const m of MISSIONS) {
-      expect(mapById(m.map).id).toBe(m.map ?? 'nexus09');
+      expect(mapById(m.map).id).toBe(m.map);
+      expect(OUTDOOR_MAPS).toContain(m.map);
       if (m.objective.kind === 'hold') expect(missionZone(m), m.id).not.toBeNull();
     }
-    expect(new Set(MISSIONS.map((m) => m.map ?? 'nexus09')).size).toBe(MAP_IDS.length - OUTDOOR_MAPS.length); // every facility map hosts missions
+    expect(new Set(MISSIONS.map((m) => m.map))).toEqual(new Set(OUTDOOR_MAPS)); // every real-world map hosts missions
   });
 });

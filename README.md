@@ -9,7 +9,7 @@ and four difficulties and follow the same rules as players.
   Random pick from these.
 * **Facility maps (pick by name):** NEXUS-09 (rift reactor, central plasma pit) · CRYO-7 (frozen vault split by a
   coolant trench) · HELIX ARRAY (floating orbital decks, falling off is fatal) · FOUNDRY (compact smelting works around
-  a molten channel, best for 1v1–3v3). The story campaign is fought in the facilities.
+  a molten channel, best for 1v1–3v3). These are available in Practice and Private Match.
 * **Appearance:** choose your operator's build, skin tone, hair and hair colour, top and colour, trousers, headgear
   and face gear (all free; Home → Appearance). Everyone sees it online; bots get random looks. The team is
   always shown by a glowing armband and patch. Characters are built from primitive shapes, not authored models.
@@ -25,7 +25,8 @@ and four difficulties and follow the same rules as players.
   combat knife. Primary + secondary slot; the secondary starts as the knife and can hold any gun.
 * **Powers:** Q = VOLT / PHASE DASH / ARC MINE, E = GRAVITY / MEND / SHROUD; VOLT + GRAVITY fuse into
   **STORM WELL**. Gear: extended mags, quick hands, stim regen, light stride.
-* **Story campaign:** *Signal from NEXUS-09*, 5 chapters × 5 missions played offline against bots (kill, survive,
+* **Story campaign:** *Signal from NEXUS-09*, 5 chapters × 5 missions played offline against bots in the
+  city above the NEXUS-09 lab — its streets (ASHFALL JUNCTION), park (GROVE PARK) and high street (KINGSWAY) — (kill, survive,
   hold-the-zone, team-score, boss and Arsenal objectives; asymmetric squads; up to 3 stars per mission). Guns, powers
   and gear unlock as you progress; the finale chapters award a campaign-only armour and weapon skin. Three campaign
   difficulties (Recruit / Operative / Veteran) shift enemy skill.

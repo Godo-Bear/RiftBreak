@@ -49,8 +49,8 @@
   sees) say nothing about real GPUs. The smoke test also covers the loadout overlay, READY, weapon swap (key 2) and the
   server applying an online loadout choice.
 * `npx tsx tools/modes-check.ts [mode]` runs every mode bot-vs-bot to completion and prints how each ended.
-* `npx tsx tools/story-check.ts [missionId] [stand-in difficulty] [enemy shift]` plays every mission with a bot standing
-  in for the player. A bot does not chase objectives (zones, specific weapons) the way a person does, so this only shows
+* `npx tsx tools/story-check.ts [missionId] [stand-in difficulty] [enemy shift] [runs] [map]` plays every mission (on its
+  own map, or `[map]` to try another) with a bot standing in for the player, `[runs]` times with different seeds. A bot does not chase objectives (zones, specific weapons) the way a person does, so this only shows
   that objectives are reachable and roughly how hard each mission is; it is not a human playtest.
 * The smoke test also plays story mission 1-1 from the campaign screen to the debrief (locks, campaign loadout limits,
   objective panel, P4 unlock).

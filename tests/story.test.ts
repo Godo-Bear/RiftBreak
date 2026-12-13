@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { BotManager } from '../src/shared/ai/botManager';
 import { E_ABILITIES, GEAR_IDS, Q_ABILITIES, WEAPON_IDS } from '../src/shared/loadout';
 import { NEXUS_09 } from '../src/shared/map/nexus09';
+import { mapById, OUTDOOR_MAPS } from '../src/shared/map';
 import { Game } from '../src/shared/sim/game';
 import { emptyInput } from '../src/shared/sim/types';
 import { POWERS } from '../src/shared/config';
@@ -39,7 +40,8 @@ describe('campaign data', () => {
       expect(m.enemies.length).toBeGreaterThanOrEqual(1);
       expect(m.enemies.length).toBeLessThanOrEqual(5);
       expect(m.par).toBeLessThanOrEqual(m.timeLimit);
-      if (m.objective.kind === 'hold') { const z = m.objective.zone; expect(NEXUS_09.zones.some((x) => x.id === z), m.id).toBe(true); }
+      expect(OUTDOOR_MAPS, `${m.id} is fought on a real-world map`).toContain(m.map);
+      if (m.objective.kind === 'hold') { const z = m.objective.zone; expect(mapById(m.map).zones.some((x) => x.id === z), m.id).toBe(true); }
       if (m.objective.kind === 'survive') expect(m.timeLimit).toBeGreaterThan(m.objective.seconds);
       if (m.objective.kind === 'kills' && m.objective.target) { const t = m.objective.target; expect(m.enemies.some((e) => e.name === t), m.id).toBe(true); }
       for (const v of Object.values(m.forced ?? {})) expect(ALL_ITEMS).toContain(v);
@@ -63,7 +65,8 @@ describe('campaign data', () => {
     const game = new Game(NEXUS_09, missionConfig(m), 1);
     populateMission(game, new BotManager(game, 1), m, { name: 'You', controller: 'human' }, -1);
     expect(game.players.filter((p) => p.team === 1).every((p) => p.difficulty !== 'elite')).toBe(true);
-    expect(game.players.filter((p) => p.team === 0 && p.controller === 'bot').every((p) => p.difficulty === 'hard')).toBe(true);
+    // allies keep the difficulty the mission gives them; only enemies shift
+    expect(game.players.filter((p) => p.team === 0 && p.controller === 'bot').map((p) => p.difficulty)).toEqual(m.allies.map((a) => a.diff));
   });
 });
 
@@ -177,7 +180,7 @@ describe('mission runner', () => {
   });
 
   it('hold objectives only progress while your team holds the zone uncontested', () => {
-    const m = mission({ enemies: [{ diff: 'easy' }], objective: { kind: 'hold', zone: 'cham_s', seconds: 1 } });
+    const m = mission({ map: 'nexus09', enemies: [{ diff: 'easy' }], objective: { kind: 'hold', zone: 'cham_s', seconds: 1 } });
     const { game, you, run, step, hit } = setup(m);
     const enemy = game.players.find((p) => p.team === 1)!;
     const z = NEXUS_09.zones.find((x) => x.id === 'cham_s')!;
