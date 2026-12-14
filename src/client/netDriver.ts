@@ -1,4 +1,4 @@
-import { TICK_DT } from '../shared/config';
+import { PLAYER, TICK_DT } from '../shared/config';
 import { mapById } from '../shared/map';
 import { lerp, v3, wrapAngle, type Vec3 } from '../shared/math';
 import { FIELD_KINDS, PF, PROJ_KINDS, type MatchInfo, type ServerMsg, type Snapshot } from '../shared/net/protocol';
@@ -31,7 +31,9 @@ export class NetDriver implements MatchDriver {
   private smoothTime = -1;
   private acc = 0;
   private world: World;
-  private body: MoveBody & { ext: Vec3 } = { pos: v3(), vel: v3(), ext: v3(), grounded: true, sprinting: false, aiming: false };
+  private body: MoveBody & { ext: Vec3 } = { pos: v3(), vel: v3(), ext: v3(), grounded: true, sprinting: false, aiming: false, crouching: false, crouchT: 0 };
+  /** Crouch held in the latest local input (drives our own eye height immediately). */
+  private localCrouch = false;
   private pending: InputCmd[] = [];
   private outbox: InputCmd[] = [];
   private visOffset = v3();
@@ -78,6 +80,7 @@ export class NetDriver implements MatchDriver {
       if (!v) continue;
       const f = t[7];
       v.health = t[6]; v.alive = !!(f & PF.alive); v.grounded = !!(f & PF.grounded); v.sprinting = !!(f & PF.sprinting);
+      v.crouching = !!(f & PF.crouching);
       v.aiming = !!(f & PF.aiming); v.botControlled = !!(f & PF.botControlled); v.connected = !!(f & PF.connected);
       v.spawnProtect = !!(f & PF.spawnProtect); v.firing = !!(f & PF.firing);
       v.ammo = t[8]; v.reserve = t[9]; v.voltCd = t[10]; v.gravityCd = t[11]; v.disrupted = t[12]; v.reloadTimer = t[13];
@@ -153,6 +156,7 @@ export class NetDriver implements MatchDriver {
       const c = sample();
       if (c && this.localId >= 0) {
         c.viewTick = Math.round(this.renderTime() / TICK_DT);
+        this.localCrouch = !!c.crouch && this.localAlive && this.movable();
         this.pending.push(c);
         if (this.pending.length > 120) this.pending.shift();
         this.outbox.push(c);
@@ -164,6 +168,13 @@ export class NetDriver implements MatchDriver {
     this.visOffset.x *= k; this.visOffset.y *= k; this.visOffset.z *= k;
     this.pingTimer -= dt;
     if (this.pingTimer <= 0) { this.pingTimer = 2; this.net.send({ t: 'ping', c: performance.now() }); }
+    // crouch blends: ours follows our own input at once, everyone else's follows the snapshots
+    const cs = dt / PLAYER.crouchTime;
+    for (const v of this.state.players.values()) {
+      const want = (v.id === this.localId ? this.localCrouch : v.crouching) && v.alive;
+      if (v.id === this.localId) v.crouching = want;
+      v.crouchT = want ? Math.min(1, v.crouchT + cs) : Math.max(0, v.crouchT - cs);
+    }
     this.interpolate();
   }
 

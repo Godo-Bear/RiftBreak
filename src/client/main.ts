@@ -715,7 +715,7 @@ class App {
 
   controlsMenu(back: () => void) {
     this.show(`<div class="menu single"><div class="panel"><h2>Controls</h2><div class="help-grid">
-      <span><span class="kbd">WASD</span></span><span>Move · <span class="kbd">SHIFT</span> sprint · <span class="kbd">SPACE</span> jump</span>
+      <span><span class="kbd">WASD</span></span><span>Move · <span class="kbd">SHIFT</span> sprint · <span class="kbd">SPACE</span> jump · <span class="kbd">C</span> crouch (hold: slower, steadier aim, smaller target)</span>
       <span><span class="kbd">LMB</span> / <span class="kbd">RMB</span></span><span>Fire / aim down sights</span>
       <span><span class="kbd">R</span></span><span>Reload</span>
       <span><span class="kbd">1</span> <span class="kbd">2</span> / wheel</span><span>Primary / secondary weapon (the secondary starts as a knife)</span>
@@ -723,8 +723,8 @@ class App {
       <span><span class="kbd">E</span></span><span>E power: GRAVITY, MEND or SHROUD</span>
       <span><span class="kbd">F</span> or <span class="kbd">Q+E</span></span><span>STORM WELL fusion (only with VOLT + GRAVITY equipped, both ready)</span>
       <span><span class="kbd">TAB</span></span><span>Scoreboard · <span class="kbd">ESC</span> pause</span>
-      <span>Controller</span><span>LS move · RS look · RT fire · LT aim · A jump · X reload · Y swap weapon · LB Q power · RB E power · D-pad up STORM WELL · L3 sprint · View scoreboard · Menu pause</span>
-      <span>Touch</span><span>Left stick move · drag right side to look · on-screen FIRE / AIM / JUMP / SWAP / powers</span>
+      <span>Controller</span><span>LS move · RS look · RT fire · LT aim · A jump · B crouch · X reload · Y swap weapon · LB Q power · RB E power · D-pad up STORM WELL · L3 sprint · View scoreboard · Menu pause</span>
+      <span>Touch</span><span>Left stick move · drag right side to look · on-screen FIRE / AIM / JUMP / SWAP / powers · RUN and CRCH (crouch) toggles</span>
       </div><button class="btn" data-a="back">Back</button></div></div>`);
     this.on('[data-a=back]', back);
   }

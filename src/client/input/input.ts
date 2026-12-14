@@ -22,6 +22,7 @@ export class InputManager {
   private touchMove = { x: 0, z: 0 };
   private touchBtn: Record<string, boolean> = {};
   private sprintToggle = false;
+  private crouchToggle = false;
   private padPrev: boolean[] = [];
   lastDevice: 'kbm' | 'pad' | 'touch' = 'kbm';
   /** Selected weapon slot (0 primary, 1 secondary). */
@@ -82,7 +83,7 @@ export class InputManager {
     let mx = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
     let mz = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0);
     let fire = this.mouse.left, aim = this.mouse.right;
-    let jump = k.has('Space'), sprint = k.has('ShiftLeft') || k.has('ShiftRight');
+    let jump = k.has('Space'), sprint = k.has('ShiftLeft') || k.has('ShiftRight'), crouch = k.has('KeyC');
     let reload = k.has('KeyR'), volt = k.has('KeyQ'), gravity = k.has('KeyE'), fuse = k.has('KeyF');
 
     // gamepad (standard mapping)
@@ -100,7 +101,7 @@ export class InputManager {
       this.yaw = wrapAngle(this.yaw - curve(rx) * ls * dt);
       this.pitch = clamp(this.pitch - curve(ry) * ls * 0.75 * dt * (this.settings.invertY ? -1 : 1), -1.45, 1.45);
       fire ||= gp.buttons[7]?.value > 0.4; aim ||= gp.buttons[6]?.value > 0.4;
-      jump ||= b(0); reload ||= b(2); volt ||= b(4); gravity ||= b(5); fuse ||= b(12); sprint ||= b(10);
+      jump ||= b(0); reload ||= b(2); volt ||= b(4); gravity ||= b(5); fuse ||= b(12); sprint ||= b(10); crouch ||= b(1); // B: crouch (hold)
       if (b(3) && !this.padPrev[3]) this.slot = 1 - this.slot; // Y swaps weapons
       if (b(8) !== this.scoreboard && (b(8) || this.padPrev[8])) this.scoreboard = b(8);
       if (b(9) && !this.padPrev[9]) this.onPause?.();
@@ -115,10 +116,11 @@ export class InputManager {
       volt ||= !!t.volt; gravity ||= !!t.gravity; fuse ||= !!t.fuse;
       if (t.swap) { this.slot = 1 - this.slot; t.swap = false; }
       sprint ||= this.sprintToggle && mz > 0.5;
+      crouch ||= this.crouchToggle;
     }
     c.moveX = clamp(mx, -1, 1); c.moveZ = clamp(mz, -1, 1);
     c.yaw = this.yaw; c.pitch = this.pitch;
-    c.fire = fire; c.aim = aim; c.jump = jump; c.sprint = sprint; c.reload = reload;
+    c.fire = fire; c.aim = aim; c.jump = jump; c.crouch = crouch; c.sprint = sprint; c.reload = reload;
     c.volt = volt; c.gravity = gravity; c.fuse = fuse; c.slot = this.slot;
     return c;
   }
@@ -133,17 +135,23 @@ export class InputManager {
       ['fire', 'FIRE', 'right:7vw;bottom:14vh', 'fire'], ['aim', 'AIM', 'right:calc(7vw + 100px);bottom:8vh', ''],
       ['jump', 'JUMP', 'right:calc(7vw + 6px);bottom:calc(14vh + 100px)', ''], ['reload', 'RLD', 'right:calc(7vw + 100px);bottom:calc(8vh + 80px)', ''],
       ['volt', 'PWR Q', 'right:calc(7vw + 190px);bottom:calc(8vh + 20px)', ''], ['gravity', 'PWR E', 'right:calc(7vw + 190px);bottom:calc(8vh + 100px)', ''],
-      ['fuse', 'STORM', 'right:calc(7vw + 110px);bottom:calc(8vh + 160px)', ''], ['swap', 'SWAP', 'right:calc(7vw + 20px);bottom:calc(14vh + 180px)', ''], ['sprint', 'RUN', 'left:calc(6vw + 160px);bottom:8vh', ''],
+      ['fuse', 'STORM', 'right:calc(7vw + 110px);bottom:calc(8vh + 160px)', ''], ['swap', 'SWAP', 'right:calc(7vw + 20px);bottom:calc(14vh + 180px)', ''], ['sprint', 'RUN', 'left:calc(6vw + 160px);bottom:8vh', ''], ['crouch', 'CRCH', 'left:calc(6vw + 160px);bottom:calc(8vh + 80px)', ''],
     ];
     for (const [id, label, pos, cls] of btns) {
       const b = document.createElement('div');
-      b.className = `tbtn ${cls}`; b.textContent = label; b.setAttribute('style', pos);
+      b.className = `tbtn ${cls}`; b.textContent = label; b.setAttribute('style', pos); b.dataset.tb = id;
       b.addEventListener('touchstart', (e) => {
         e.preventDefault();
-        if (id === 'sprint') { this.sprintToggle = !this.sprintToggle; b.classList.toggle('on', this.sprintToggle); return; }
+        // RUN and CRCH are toggles, and turning one on turns the other off
+        if (id === 'sprint' || id === 'crouch') {
+          const on = !(id === 'sprint' ? this.sprintToggle : this.crouchToggle);
+          this.sprintToggle = id === 'sprint' && on; this.crouchToggle = id === 'crouch' && on;
+          wrap.querySelectorAll('[data-tb=sprint],[data-tb=crouch]').forEach((x) => x.classList.toggle('on', (x as HTMLElement).dataset.tb === id && on));
+          return;
+        }
         this.touchBtn[id] = true; b.classList.add('on');
       }, { passive: false });
-      const up = (e: TouchEvent) => { e.preventDefault(); if (id !== 'sprint') { this.touchBtn[id] = false; b.classList.remove('on'); } };
+      const up = (e: TouchEvent) => { e.preventDefault(); if (id !== 'sprint' && id !== 'crouch') { this.touchBtn[id] = false; b.classList.remove('on'); } };
       b.addEventListener('touchend', up, { passive: false }); b.addEventListener('touchcancel', up, { passive: false });
       wrap.appendChild(b);
     }

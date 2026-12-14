@@ -1,4 +1,5 @@
 import { PLAYER, POWERS, TEAM_NAMES } from '../../shared/config';
+import { headYOf } from '../../shared/sim/movement';
 import { ABILITY_INFO, canFuse, magSize, weaponIn, WEAPONS, type WeaponId } from '../../shared/loadout';
 import { ARSENAL_LADDER, MODES } from '../../shared/modes';
 import { v3, yawTo, wrapAngle } from '../../shared/math';
@@ -263,9 +264,9 @@ export class Hud {
       if (!friendly && myTeam >= 0) {
         if (dist > 40) continue;
         if (p.cloaked && dist > POWERS.shroud.range) continue; // SHROUD hides the tag too
-        tp.y += PLAYER.headY;
+        tp.y += headYOf(p);
         if (!this.world.segmentClear(eye, tp)) continue;
-      } else tp.y += PLAYER.headY;
+      } else tp.y += headYOf(p);
       tp.y += 0.45;
       if (!this.view.project(tp, scr)) continue;
       seen.add(p.id);

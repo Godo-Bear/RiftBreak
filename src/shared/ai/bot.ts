@@ -1,4 +1,5 @@
 import { PLAYER, POWERS } from '../config';
+import { crouchDrop, headYOf } from '../sim/movement';
 import { canFuse, magSize, weaponIn, WEAPONS, type WeaponId } from '../loadout';
 import {
   clamp, dist2D, dist3, pitchTo, pointSegDist2D, v3, worldToLocalMove, wrapAngle, yawTo, type Vec3,
@@ -599,7 +600,8 @@ export class BotBrain {
       aimPoint = this.pending.point; precise = true;
     } else if (engaged && t) {
       const p = this.perception.predicted(t, now, d.tracking, this.tmp);
-      aimPoint = v3(p.x, p.y + (this.aimHead ? PLAYER.headY : 1.15), p.z);
+      const tp = this.game.get(t.id); // aim at where the target's head / chest actually is (lower when crouched)
+      aimPoint = v3(p.x, p.y + (this.aimHead ? headYOf(tp ?? {}) : 1.15 - crouchDrop(tp ?? {})), p.z);
       precise = true;
     } else if (t && now - t.lastUpdate < 2.5) {
       aimPoint = v3(t.pos.x, t.pos.y + 1.3, t.pos.z); // pre-aim where the enemy was
@@ -683,7 +685,7 @@ export class BotBrain {
           if (inp.fire && self.weapon.fireTimer <= 0) {
             const tgt = this.game.get(t.id);
             if (tgt && !this.game.world.segmentClear(eye, v3(tgt.pos.x, tgt.pos.y + 1.0, tgt.pos.z)) &&
-                !this.game.world.segmentClear(eye, v3(tgt.pos.x, tgt.pos.y + PLAYER.headY, tgt.pos.z))) this.stats.shotsWithoutLos++;
+                !this.game.world.segmentClear(eye, v3(tgt.pos.x, tgt.pos.y + headYOf(tgt), tgt.pos.z))) this.stats.shotsWithoutLos++;
             this.burstLeft--;
             if (this.burstLeft <= 0) this.burstPause = this.rng.range(d.burstPause[0], d.burstPause[1]);
           }

@@ -14,6 +14,7 @@ import type { MatchDriver, ViewPlayer } from '../state';
 import { Effects } from './effects';
 import { buildMap, type MapVisual } from './mapBuilder';
 import { weaponModelVersion } from './weaponSlots';
+import { eyeHeightOf } from '../../shared/sim/movement';
 import { animateOperator, buildOperator, buildViewModel, setRigWeapon, type CharacterRig, type ViewModel } from './models';
 import { glowTexture } from './textures';
 
@@ -284,7 +285,7 @@ export class SceneView {
       av.rig.root.visible = !firstPerson && !spectated && (p.alive || p.respawnTimer > 1.5);
       av.rig.root.position.set(tmp.x, tmp.y, tmp.z);
       av.rig.root.rotation.y = p.yaw;
-      animateOperator(av.rig, dt, av.speed, p.pitch, p.sprinting, p.grounded, p.alive);
+      animateOperator(av.rig, dt, av.speed, p.pitch, p.sprinting, p.grounded, p.alive, p.crouchT);
       if (av.rig.root.visible) {
         const cp = this.camera.position;
         this.applyCloak(av, p, myTeam < 0 || p.team === myTeam, Math.hypot(tmp.x - cp.x, tmp.y - cp.y, tmp.z - cp.z));
@@ -313,7 +314,7 @@ export class SceneView {
     let fpv = false;
     if (me && me.alive) {
       d.renderPos(me.id, tmp);
-      this.camera.position.set(tmp.x, tmp.y + PLAYER.eyeHeight, tmp.z);
+      this.camera.position.set(tmp.x, tmp.y + eyeHeightOf(me), tmp.z);
       this.camera.rotation.set(look.pitch, look.yaw, 0, 'YXZ');
       fpv = true;
       this.deathCamT = 0;

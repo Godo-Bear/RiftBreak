@@ -13,6 +13,8 @@ export interface InputCmd {
   yaw: number;
   pitch: number;
   jump: boolean;
+  /** Held: crouch (slower, steadier aim, lower hitbox). */
+  crouch?: boolean;
   sprint: boolean;
   aim: boolean;
   fire: boolean;
@@ -29,7 +31,7 @@ export interface InputCmd {
 
 export const emptyInput = (): InputCmd => ({
   seq: 0, moveX: 0, moveZ: 0, yaw: 0, pitch: 0,
-  jump: false, sprint: false, aim: false, fire: false, reload: false,
+  jump: false, crouch: false, sprint: false, aim: false, fire: false, reload: false,
   volt: false, gravity: false, fuse: false, slot: 0,
 });
 
@@ -99,6 +101,9 @@ export interface Player {
   grounded: boolean;
   sprinting: boolean;
   aiming: boolean;
+  crouching: boolean;
+  /** 0 standing .. 1 fully crouched (eases over PLAYER.crouchTime). */
+  crouchT: number;
 
   health: number;
   alive: boolean;

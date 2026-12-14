@@ -1,4 +1,5 @@
 import { PLAYER } from '../config';
+import { headYOf } from '../sim/movement';
 import { v3, wrapAngle, yawTo, type Vec3 } from '../math';
 import type { Rng } from '../rng';
 import type { Game } from '../sim/game';
@@ -88,7 +89,7 @@ export class Perception {
         const inFov = (ang <= halfFov && Math.abs(vert) < 1.1) || dist < 2.5;
         if (inFov) {
           // two rays: head and chest; seeing either counts
-          tgt.x = e.pos.x; tgt.y = e.pos.y + PLAYER.headY; tgt.z = e.pos.z;
+          tgt.x = e.pos.x; tgt.y = e.pos.y + headYOf(e); tgt.z = e.pos.z;
           this.raysCast++;
           canSee = game.world.segmentClear(eye, tgt);
           if (!canSee) {
@@ -174,7 +175,7 @@ export class Perception {
     if (!e || !e.alive) { m.visible = false; return false; }
     const self = this.self;
     const eye = this.eyeTmp; eye.x = self.pos.x; eye.y = self.pos.y + PLAYER.eyeHeight; eye.z = self.pos.z;
-    const t = this.tgtTmp; t.x = e.pos.x; t.y = e.pos.y + PLAYER.headY; t.z = e.pos.z;
+    const t = this.tgtTmp; t.x = e.pos.x; t.y = e.pos.y + headYOf(e); t.z = e.pos.z;
     // a SHROUDed target beyond its reveal range is lost, exactly as for a human looking at it
     if (game.concealed(e, Math.hypot(e.pos.x - self.pos.x, e.pos.y - self.pos.y, e.pos.z - self.pos.z))) { m.visible = false; return false; }
     this.raysCast++;

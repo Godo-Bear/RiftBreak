@@ -9,7 +9,16 @@ export interface MoveBody {
   grounded: boolean;
   sprinting: boolean;
   aiming: boolean;
+  crouching: boolean;
+  crouchT: number;
 }
+
+/** How far a (partly) crouched player's eye, head and body top drop. */
+export const crouchDrop = (p: { crouchT?: number }) => (p.crouchT ?? 0) * PLAYER.crouchDrop;
+/** Eye / head-hitbox centre / body-hitbox top above the feet, allowing for crouch. */
+export const eyeHeightOf = (p: { crouchT?: number }) => PLAYER.eyeHeight - crouchDrop(p);
+export const headYOf = (p: { crouchT?: number }) => PLAYER.headY - crouchDrop(p);
+export const bodyTopOf = (p: { crouchT?: number }) => PLAYER.bodyTop - crouchDrop(p);
 
 const wish = { x: 0, z: 0 };
 
@@ -22,10 +31,16 @@ export function stepMovement(body: MoveBody, input: InputCmd, dt: number, world:
   const ml = Math.hypot(mx, mz);
   if (ml > 1) { mx /= ml; mz /= ml; }
 
-  // Sprint only when moving mostly forward and not aiming/firing.
-  body.sprinting = canSprint && input.sprint && mz > 0.5 && !input.aim && !input.fire;
+  // Crouch (held) eases in/out; it cancels sprinting.
+  body.crouching = !!input.crouch;
+  const ct = dt / PLAYER.crouchTime;
+  body.crouchT = body.crouching ? Math.min(1, body.crouchT + ct) : Math.max(0, body.crouchT - ct);
+  // Sprint only when moving mostly forward and not aiming/firing/crouching.
+  body.sprinting = canSprint && input.sprint && mz > 0.5 && !input.aim && !input.fire && !body.crouching;
   body.aiming = input.aim;
-  const speed = (body.aiming ? PLAYER.aimSpeed : body.sprinting ? PLAYER.sprintSpeed : PLAYER.walkSpeed) * speedMul;
+  let speed: number = body.aiming ? PLAYER.aimSpeed : body.sprinting ? PLAYER.sprintSpeed : PLAYER.walkSpeed;
+  if (body.crouching) speed = Math.min(speed, PLAYER.crouchSpeed);
+  speed *= speedMul;
 
   localToWorldMove(input.yaw, mx, mz, wish);
   const tx = wish.x * speed, tz = wish.z * speed;

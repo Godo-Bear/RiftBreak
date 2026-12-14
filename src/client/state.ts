@@ -10,6 +10,8 @@ export interface ViewPlayer {
   personality: string; difficulty: string;
   pos: Vec3; vel: Vec3; yaw: number; pitch: number;
   health: number; alive: boolean; grounded: boolean; sprinting: boolean; aiming: boolean; firing: boolean; spawnProtect: boolean;
+  /** Crouch state and its 0..1 visual blend (eye height, pose). */
+  crouching: boolean; crouchT: number;
   ammo: number; reserve: number; reloadTimer: number;
   voltCd: number; gravityCd: number; disrupted: number; respawnTimer: number;
   kills: number; deaths: number; assists: number; score: number; damage: number;
@@ -42,7 +44,7 @@ export function newViewPlayer(r: RosterEntry): ViewPlayer {
   return {
     id: r.id, name: r.name, team: r.team, botSlot: r.botSlot, botControlled: r.botSlot, connected: !r.botSlot,
     personality: r.personality, difficulty: r.difficulty,
-    pos: v3(), vel: v3(), yaw: 0, pitch: 0, health: 100, alive: true, grounded: true, sprinting: false, aiming: false, firing: false, spawnProtect: false,
+    pos: v3(), vel: v3(), yaw: 0, pitch: 0, health: 100, alive: true, grounded: true, sprinting: false, aiming: false, firing: false, spawnProtect: false, crouching: false, crouchT: 0,
     ammo: 30, reserve: 180, reloadTimer: 0, voltCd: 0, gravityCd: 0, disrupted: 0, respawnTimer: 0,
     kills: 0, deaths: 0, assists: 0, score: 0, damage: 0,
     loadout: { ...DEFAULT_LOADOUT }, nextLoadout: { ...DEFAULT_LOADOUT }, slot: 0, ready: false, cloaked: false, cosmetic: 0, arsenal: 0,

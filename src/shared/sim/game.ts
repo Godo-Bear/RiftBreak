@@ -7,7 +7,7 @@ import { ARSENAL_LADDER, MODES, type ModeDef } from '../modes';
 import { Rng } from '../rng';
 import { decodeCosmetic, encodeCosmetic } from '../cosmetics';
 import { World } from '../world/world';
-import { stepMovement } from './movement';
+import { bodyTopOf, crouchDrop, eyeHeightOf, headYOf, stepMovement } from './movement';
 import { TeamClash, type TeamClashConfig } from './teamclash';
 import {
   emptyInput, type ControllerKind, type Difficulty, type Field, type GameEvent, type InputCmd,
@@ -77,7 +77,7 @@ export class Game {
       personality: o.personality ?? 'assault', difficulty: o.difficulty ?? 'normal',
       loadout: { ...(o.loadout ?? DEFAULT_LOADOUT) }, nextLoadout: { ...(o.loadout ?? DEFAULT_LOADOUT) }, ready: o.controller === 'bot', arsenal: 0, cosmetic: o.cosmetic ?? 0,
       pos: v3(), vel: v3(), ext: v3(), yaw: 0, pitch: 0,
-      grounded: true, sprinting: false, aiming: false,
+      grounded: true, sprinting: false, aiming: false, crouching: false, crouchT: 0,
       health: PLAYER.maxHealth, alive: false, respawnTimer: 0, spawnProtect: 0,
       lastDamageTime: -99, lastAttacker: -1, recentAttackers: new Map(),
       weapon: null as unknown as Player['weapon'], weapons: [newWeapon(), newWeapon()], slot: 0,
@@ -291,8 +291,9 @@ export class Game {
     let spread = (inp.aim ? W.spreadAim : W.spreadHip) + w.bloom;
     if (speed > 1) spread += W.spreadMove * Math.min(1, speed / PLAYER.walkSpeed) * (inp.aim ? 0.5 : 1);
     if (!p.grounded) spread += W.spreadAir;
+    else if (p.crouchT >= 1) spread *= PLAYER.crouchSpread; // braced: tighter grouping
     w.bloom = Math.min(W.spreadMax, w.bloom + W.spreadPerShot);
-    const eye = v3(p.pos.x, p.pos.y + PLAYER.eyeHeight, p.pos.z);
+    const eye = v3(p.pos.x, p.pos.y + eyeHeightOf(p), p.pos.z);
     // pellets share one lag-compensation rewind and are validated independently
     for (let i = 0; i < W.pellets; i++) {
       const dir = viewDir(v3(), p.yaw, p.pitch);
@@ -312,7 +313,7 @@ export class Game {
     this.breakCloak(p);
     p.spawnProtect = 0;
     p.stats.shots++;
-    const eye = v3(p.pos.x, p.pos.y + PLAYER.eyeHeight, p.pos.z);
+    const eye = v3(p.pos.x, p.pos.y + eyeHeightOf(p), p.pos.z);
     this.hitscan(p, eye, viewDir(v3(), p.yaw, p.pitch), inp.viewTick, live, W, 0.3);
   }
 
@@ -341,9 +342,9 @@ export class Game {
     for (const o of this.players) {
       if (o === p || !o.alive || o.team === p.team) continue;
       const op = rewind > 0 ? this.historyPos(o.id, this.tick - rewind, tmp) ?? o.pos : o.pos;
-      const th = raySphere(eye, dir, op.x, op.y + PLAYER.headY, op.z, PLAYER.headRadius + pad, best);
+      const th = raySphere(eye, dir, op.x, op.y + headYOf(o), op.z, PLAYER.headRadius + pad, best);
       if (th >= 0 && th < best) { best = th; target = o; head = true; }
-      const tb = rayCylinderY(eye, dir, op.x, op.z, op.y, op.y + PLAYER.bodyTop, PLAYER.bodyRadius + pad, best);
+      const tb = rayCylinderY(eye, dir, op.x, op.z, op.y, op.y + bodyTopOf(o), PLAYER.bodyRadius + pad, best);
       if (tb >= 0 && tb < best) { best = tb; target = o; head = false; }
     }
     const end = v3(eye.x + dir.x * best, eye.y + dir.y * best, eye.z + dir.z * best);
@@ -430,7 +431,7 @@ export class Game {
     const def = kind === 'volt' ? POWERS.volt : kind === 'gravity' ? POWERS.gravity : kind === 'mine' ? POWERS.mine : POWERS.stormWell;
     this.breakCloak(p);
     const dir = viewDir(v3(), p.yaw, p.pitch);
-    const eye = v3(p.pos.x, p.pos.y + PLAYER.eyeHeight - 0.15, p.pos.z);
+    const eye = v3(p.pos.x, p.pos.y + eyeHeightOf(p) - 0.15, p.pos.z);
     // spawn slightly in front, but never inside a wall
     const free = Math.min(0.6, this.world.raycast(eye, dir, 0.6) - 0.05);
     const pos = v3(eye.x + dir.x * free, eye.y + dir.y * free, eye.z + dir.z * free);
@@ -456,7 +457,7 @@ export class Game {
       let hitP: Player | null = null, hitT = wall;
       for (const o of this.players) {
         if (!o.alive || o.team === pr.team) continue;
-        const t = segCapsuleT(pr.pos, dir, hitT, o.pos, PLAYER.bodyRadius + radius);
+        const t = segCapsuleT(pr.pos, dir, hitT, o.pos, PLAYER.bodyRadius + radius, 1.5 - crouchDrop(o));
         if (t >= 0 && t < hitT) { hitT = t; hitP = o; }
       }
       const travel = hitP ? hitT : Math.min(wall, stepLen);
@@ -565,7 +566,7 @@ export class Game {
     this.fields = keep;
   }
 
-  private center(o: Player): Vec3 { return v3(o.pos.x, o.pos.y + 1.0, o.pos.z); }
+  private center(o: Player): Vec3 { return v3(o.pos.x, o.pos.y + 1.0 - crouchDrop(o) * 0.5, o.pos.z); }
 
   /** Enemies of `team` whose centre is within radius and visible from pos (no damage through walls). */
   enemiesInRadius(pos: Vec3, radius: number, team: number): Player[] {
@@ -709,13 +710,13 @@ export class Game {
  * Distance along a ray (origin o, unit dir d, length maxT) at which it first comes within
  * radius r of a player's vertical body segment, or -1.
  */
-function segCapsuleT(o: Vec3, d: Vec3, maxT: number, feet: Vec3, r: number): number {
-  // sample-free solution: treat the body as a vertical segment from y+0.3 to y+1.5
+function segCapsuleT(o: Vec3, d: Vec3, maxT: number, feet: Vec3, r: number, top = 1.5): number {
+  // treat the body as a vertical segment from y+0.3 to y+top (lower when crouched)
   const steps = Math.max(1, Math.ceil(maxT / 0.2));
   for (let i = 0; i <= steps; i++) {
     const t = (maxT * i) / steps;
     const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t;
-    const cy = clamp(y, feet.y + 0.3, feet.y + 1.5);
+    const cy = clamp(y, feet.y + 0.3, feet.y + top);
     const dx = x - feet.x, dy = y - cy, dz = z - feet.z;
     if (dx * dx + dy * dy + dz * dz <= r * r) return t;
   }

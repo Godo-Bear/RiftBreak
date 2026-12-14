@@ -64,7 +64,7 @@ export type ServerMsg =
 export type PlayerTuple = number[];
 
 export const PF = {
-  alive: 1, grounded: 2, sprinting: 4, aiming: 8, botControlled: 16, connected: 32, spawnProtect: 64, firing: 128, ready: 256, cloaked: 512,
+  alive: 1, grounded: 2, sprinting: 4, aiming: 8, botControlled: 16, connected: 32, spawnProtect: 64, firing: 128, ready: 256, cloaked: 512, crouching: 1024,
 } as const;
 
 export interface Snapshot {
@@ -103,6 +103,7 @@ export function encodePlayer(p: Player): PlayerTuple {
   if (p.grounded) f |= PF.grounded;
   if (p.sprinting) f |= PF.sprinting;
   if (p.aiming) f |= PF.aiming;
+  if (p.crouching) f |= PF.crouching;
   if (p.controller === 'bot') f |= PF.botControlled;
   if (p.connected) f |= PF.connected;
   if (p.spawnProtect > 0) f |= PF.spawnProtect;
@@ -179,7 +180,7 @@ export function sanitizeInput(c: unknown): InputCmd | null {
     seq: Math.floor(num(o.seq, 0, 2 ** 31)),
     moveX: num(o.moveX, -1, 1), moveZ: num(o.moveZ, -1, 1),
     yaw: num(o.yaw, -100, 100), pitch: num(o.pitch, -1.5, 1.5),
-    jump: bool(o.jump), sprint: bool(o.sprint), aim: bool(o.aim), fire: bool(o.fire), reload: bool(o.reload),
+    jump: bool(o.jump), crouch: bool(o.crouch), sprint: bool(o.sprint), aim: bool(o.aim), fire: bool(o.fire), reload: bool(o.reload),
     volt: bool(o.volt), gravity: bool(o.gravity), fuse: bool(o.fuse), slot: o.slot === 1 ? 1 : 0,
     viewTick: typeof o.viewTick === 'number' && Number.isFinite(o.viewTick) ? Math.floor(o.viewTick) : undefined,
   };

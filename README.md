@@ -95,12 +95,13 @@ Test locally in the Workers runtime with `npm run cf:dev` (http://localhost:8787
 | Fire / aim down sights | LMB / RMB | RT / LT |
 | Primary / secondary weapon | 1 / 2, mouse wheel | Y |
 | Jump / sprint | Space / Shift | A / L3 |
+| Crouch (hold) — lower eye and hitbox, tighter spread, slower walk | C | B |
 | Reload | R | X |
 | Q power / E power | Q / E | LB / RB |
 | STORM WELL (fuse, needs VOLT + GRAVITY) | F, or Q+E together | D-pad up |
 | Scoreboard / pause | Tab / Esc | Back / Start |
 
-Touch controls (including SWAP) appear automatically on touch devices (graphics default to LOW there).
+Touch controls (including SWAP and a CRCH crouch toggle) appear automatically on touch devices (graphics default to LOW there).
 Look sensitivity is divided by the sight's magnification while aiming.
 
 ## Docs

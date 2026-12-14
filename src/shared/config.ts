@@ -28,6 +28,11 @@ export const PLAYER = {
   bodyTop: 1.42,
   headY: 1.6,
   headRadius: 0.24,
+  // crouching: slower, steadier, and eye / head / body hitboxes drop (collision size is unchanged)
+  crouchSpeed: 3.3,
+  crouchDrop: 0.5,
+  crouchTime: 0.15,
+  crouchSpread: 0.75,
 } as const;
 
 export interface WeaponDef {

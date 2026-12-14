@@ -243,7 +243,7 @@ export function setRigWeapon(rig: CharacterRig, id: WeaponId, skin: number) {
 }
 
 /** Procedural animation: walk cycle, aim pitch, sprint lean, death collapse. */
-export function animateOperator(r: CharacterRig, dt: number, speed: number, pitch: number, sprinting: boolean, grounded: boolean, alive: boolean) {
+export function animateOperator(r: CharacterRig, dt: number, speed: number, pitch: number, sprinting: boolean, grounded: boolean, alive: boolean, crouch = 0) {
   if (!alive) {
     r.deathT = Math.min(1, r.deathT + dt * 2.2);
     const e = 1 - (1 - r.deathT) ** 3;
@@ -255,13 +255,15 @@ export function animateOperator(r: CharacterRig, dt: number, speed: number, pitc
   r.hips.rotation.x = 0;
   const s = Math.min(1.4, speed / 6);
   r.phase += dt * (speed * 1.55 + 0.01);
-  const sw = Math.sin(r.phase) * 0.75 * s;
-  r.legL.rotation.x = grounded ? sw : -0.5;
-  r.legR.rotation.x = grounded ? -sw : 0.3;
-  r.kneeL.rotation.x = grounded ? Math.max(0, -Math.sin(r.phase + 0.6)) * 1.0 * s : 0.9;
-  r.kneeR.rotation.x = grounded ? Math.max(0, Math.sin(r.phase + 0.6)) * 1.0 * s : 0.4;
-  r.hips.position.y = 0.95 + Math.abs(Math.cos(r.phase)) * 0.04 * s - (grounded ? 0 : 0.05);
-  const lean = sprinting ? 0.28 : 0.06 * s;
+  // crouch: thighs forward, knees bent, hips down ~0.4 m, a little forward lean; smaller steps
+  const c = grounded ? crouch : 0;
+  const sw = Math.sin(r.phase) * 0.75 * s * (1 - 0.5 * c);
+  r.legL.rotation.x = grounded ? sw - 1.2 * c : -0.5;
+  r.legR.rotation.x = grounded ? -sw - 1.2 * c : 0.3;
+  r.kneeL.rotation.x = grounded ? Math.max(0, -Math.sin(r.phase + 0.6)) * 1.0 * s * (1 - c) + 1.9 * c : 0.9;
+  r.kneeR.rotation.x = grounded ? Math.max(0, Math.sin(r.phase + 0.6)) * 1.0 * s * (1 - c) + 1.9 * c : 0.4;
+  r.hips.position.y = 0.95 + Math.abs(Math.cos(r.phase)) * 0.04 * s * (1 - c) - (grounded ? 0 : 0.05) - 0.39 * c;
+  const lean = sprinting ? 0.28 : 0.06 * s + 0.2 * c;
   r.spine.rotation.x = -lean;
   r.spine.rotation.y = Math.sin(r.phase) * 0.08 * s;
   r.armPivot.rotation.x = sprinting ? -0.55 : pitch * 0.85;

@@ -112,7 +112,7 @@ export class LocalDriver implements MatchDriver {
       v.pos.x = p.pos.x; v.pos.y = p.pos.y; v.pos.z = p.pos.z;
       v.vel.x = p.vel.x; v.vel.y = p.vel.y; v.vel.z = p.vel.z;
       v.yaw = p.yaw; v.pitch = p.pitch; v.health = p.health; v.alive = p.alive; v.grounded = p.grounded;
-      v.sprinting = p.sprinting; v.aiming = p.aiming; v.firing = p.input.fire && (p.weapon.ammo > 0 || g.activeWeapon(p).melee) && p.weapon.reloadTimer <= 0;
+      v.sprinting = p.sprinting; v.aiming = p.aiming; v.crouching = p.crouching; v.crouchT = p.crouchT; v.firing = p.input.fire && (p.weapon.ammo > 0 || g.activeWeapon(p).melee) && p.weapon.reloadTimer <= 0;
       v.spawnProtect = p.spawnProtect > 0;
       v.ammo = p.weapon.ammo; v.reserve = p.weapon.reserve; v.reloadTimer = p.weapon.reloadTimer;
       v.voltCd = p.powers.voltCd; v.gravityCd = p.powers.gravityCd; v.disrupted = p.powers.disruptedFor; v.respawnTimer = p.respawnTimer;

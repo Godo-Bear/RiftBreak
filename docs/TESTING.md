@@ -19,6 +19,9 @@
   password and signs back in through the real UI.
 * `tests/weaponSlots.test.ts` — weapon model manifest parsing (bad paths / unknown ids rejected) and fitting:
   turned along the gun, scaled to its length, front ends lined up, optic kept, options applied, muzzle unchanged.
+* `tests/crouch.test.ts` — crouch eases the eye down and back, caps speed and cancels sprint; a shot at standing
+  head height passes over a crouched player while one at the crouched head hits; the crouch input survives
+  `sanitizeInput` and shows in the snapshot flags; a hard bot still finds, hits and kills a crouched player.
 * `tests/maps.test.ts` — for every map: symmetric spawns, every spawn/station/tactical point on the nav graph and
   reachable, every zone walkable, no nav node inside geometry, a 3v3 hard-bot match to a result with no shots through
   walls; lobby map choice reaches the match plan; story missions on other maps reference zones that exist there.
